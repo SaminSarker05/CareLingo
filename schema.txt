@@ -1,121 +1,73 @@
 ##############################################################
-#                     PROJECT SCHEMA                         #
+#                    CARELINGO SCHEMA                        #
 ##############################################################
 
-──────────────────────────────────────────────────────────────
-  GUARDIANS (Users who manage reminders)                   
-──────────────────────────────────────────────────────────────
-│ _id          | ObjectId   | Primary Key                     
-│ name         | string     | Guardian's full name            
-│ email        | string     | Unique email                    
-│ password     | HASH       | Encrypted password              
-│ phone        | int        | Contact number                  
-│ recipients   | [ObjectId] | List of registered patients     
-──────────────────────────────────────────────────────────────
+GUARDIANS — users who manage medication reminders on behalf of others
+──────────────────────────────────────────────────────────────────────
+_id           ObjectId    Primary key (auto-generated)
+name          string      Guardian's full name
+email         string      Unique; used for login (lowercased on write)
+password_hash string      bcrypt hash via werkzeug
+phone         string      E.164 format (e.g. +12125551234)
+recipients    [ObjectId]  Refs → recipients._id
+──────────────────────────────────────────────────────────────────────
 
-──────────────────────────────────────────────────────────────
-  RECIPIENTS (Patients receiving reminders)                
-──────────────────────────────────────────────────────────────
-│ _id           | ObjectId   | Primary Key                     
-│ guardian_id   | ObjectId   | FK → Guardians                  
-│ name          | string     | Patient's full name             
-│ phone         | int        | Contact number                  
-│ language      | string     | Preferred language              
-│ timezone      | string     | Patient's timezone              
-│ prescriptions | [ObjectId] | List of active prescriptions    
-│ call_logs     | [ObjectId] | History of past calls          
-──────────────────────────────────────────────────────────────
+RECIPIENTS — patients who receive reminder calls
+──────────────────────────────────────────────────────────────────────
+_id           ObjectId    Primary key
+guardian_id   ObjectId    Ref → guardians._id
+name          string      Patient's full name
+phone         string      E.164 format — Twilio dials this number
+language      string      Twilio language code (e.g. "hi-IN", "cmn-CN")
+timezone      string      IANA timezone (e.g. "Asia/Kolkata")
+prescriptions [ObjectId]  Refs → prescriptions._id
+call_logs     [ObjectId]  Refs → call_logs._id
+──────────────────────────────────────────────────────────────────────
 
-──────────────────────────────────────────────────────────────
-  PRESCRIPTIONS (Medication schedule for recipients)       
-──────────────────────────────────────────────────────────────
-│ _id          | ObjectId      | Primary Key                     
-│ recipient_id | ObjectId      | FK → Recipients                 
-│ medication   | string        | Name of the medication          
-│ dosage       | string        | Dosage details                  
-│ instructions | string        | Instructions for intake         
-│ schedule     | [{week_day, time}] | Custom reminder schedule    
-│ status       | string          |  {active, paused, done}         
-──────────────────────────────────────────────────────────────
+PRESCRIPTIONS — medication schedules attached to a recipient
+──────────────────────────────────────────────────────────────────────
+_id           ObjectId    Primary key
+recipient_id  ObjectId    Ref → recipients._id
+medication    string      Name of the medication
+dosage        string      Dosage details (e.g. "500mg twice daily")
+instructions  string      Optional intake notes (e.g. "take with food")
+schedule      [object]    Weekly reminder schedule:
+                            { day: "Monday", time: "08:30" }
+                            day must be a full English day name
+                            time is 24-hour HH:MM (UTC)
+status        string      "active" | "paused" | "done"
+──────────────────────────────────────────────────────────────────────
 
-──────────────────────────────────────────────────────────────
-  CALL LOGS (History of automated calls)                   
-──────────────────────────────────────────────────────────────
-│ _id             | ObjectId  | Primary Key                     
-│ recipient_id    | ObjectId  | FK → Recipients                 
-│ prescription_id | ObjectId  | FK → Prescriptions             
-│ status          | string    | {success, fail}                
-│ call_duration   | int       | Call duration in seconds       
-│ recording       | string    | Twilio MP3 file link           
-──────────────────────────────────────────────────────────────
+CALL_LOGS — immutable record of every automated call attempt
+──────────────────────────────────────────────────────────────────────
+_id             ObjectId  Primary key
+recipient_id    ObjectId  Ref → recipients._id
+prescription_id ObjectId  Ref → prescriptions._id
+timestamp       datetime  UTC time the call was placed
+status          string    "success" | "failed"
+call_sid        string    Twilio call SID (null on failure)
+day             string    Day name the call ran on
+scheduled_time  string    HH:MM the prescription was due
+date            string    YYYY-MM-DD — used to prevent duplicate calls
+──────────────────────────────────────────────────────────────────────
 
+INDEXES (create in MongoDB Atlas for production performance)
+──────────────────────────────────────────────────────────────────────
+guardians:      { email: 1 }           unique: true
+recipients:     { guardian_id: 1 }
+prescriptions:  { recipient_id: 1 }
+prescriptions:  { status: 1 }
+call_logs:      { recipient_id: 1, timestamp: -1 }
+call_logs:      { prescription_id: 1, date: 1, scheduled_time: 1 }
+──────────────────────────────────────────────────────────────────────
 
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-# guardians
-{
-  _id: ObjectId,
-  "name": string,
-  "email": string@gmail.com,
-  "password": HASH,
-  "phone": int,
-  "recepients": [ObjectId],
-}
-
-# recipients
-{
-  _id: ObjectId,
-  "guardian_id": ObjectId
-  "name": string,
-  "phone": int,
-  "language": string,
-  "timezone": "",
-  "prescriptions": [ObjectId],
-  "call_logs": [ObjectId],
-}
-
-# prescriptions
-{
-  _id: ObjectId,
-  "recepient_id": ObjectId,
-  "medication": string,
-  "dosage": "",
-  "instructions": "",
-  /* CAN make more expansive, monthly, daily, yearly presecriptions */
-  "schedule": [
-      { "day": "monday", "time": "02:30" },
-      { "day": "tuesday", "time": "05:30" }
-  ]
-  "status": { active, paused, done }
-}
-
-# call logs 
-{
-  _id: ObjectId,
-  "recepient_id": ObjectId,
-  "prescription_id": ObjectId,
-  "status": { sucess, fail }
-  "call_duration": int
-  "recording": TWILIO.mp3
-}
+SUPPORTED LANGUAGE CODES
+──────────────────────────────────────────────────────────────────────
+en-US  English (US)          ko-KR  Korean
+hi-IN  Hindi                 ja-JP  Japanese
+cmn-CN Mandarin Chinese      es-ES  Spanish
+yue-HK Cantonese             fr-FR  French
+arb    Arabic                de-DE  German
+ta-IN  Tamil                 pt-BR  Portuguese (Brazil)
+vi-VN  Vietnamese
+──────────────────────────────────────────────────────────────────────

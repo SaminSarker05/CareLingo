@@ -13,7 +13,7 @@ db = client["devfest"]
 guardiantb = db["guardian"]
 
 """ create/insert one post to db guardian collection """
-post = { "_id": 4, "name": "poopooo", "email": "hahaha@gmail.com" }
+post = {"name": "poopooo", "email": "hahaha@gmail.com" }
 guardiantb.insert_one(post)
 # insert_many(lists_of_posts)
 
@@ -42,3 +42,17 @@ guardiantb.update_one({ "name": "chow" }, { "$set": { "name": "raza chow" } })
 """ can count # of documents for specific query """
 total_documents = guardiantb.count_documents({  })
 print(total_documents)
+
+
+perscriptiontb = db["perscription"]
+x = perscriptiontb.count_documents({ })
+print(x)
+response1 = perscriptiontb.find()
+post = {"name": "poopooo", "medication": "hahaha@gmail.com" }
+perscriptiontb.insert_one(post)
+
+for result in response1:
+  print(result)
+
+
+recipienttb = db["recipient"]

@@ -1,58 +1,33 @@
-from flask import Blueprint, request, jsonify
-from werkzeug.security import generate_password_hash
+from flask import Blueprint, jsonify, request
 from bson import ObjectId
-import os
-from flask import session, jsonify
 
-import pymongo
-from pymongo import MongoClient
-import requests
-import certifi
+from db import get_db
+from auth import require_auth
 
-guardian_blueprint = Blueprint('guardians', __name__)
-
-connection_string = f"mongodb+srv://A:{os.getenv('DB_PASSWORD')}@cluster0.xks5p.mongodb.net/?retryWrites=true&w=majority&appName=Cluster0"
-client = MongoClient(connection_string, tlsCAFile=certifi.where())
-
-# connect with mongodb and set collection variables
-db = client["devfest"]
-guardian_tb = db["guardian"]
+guardian_blueprint = Blueprint("guardians", __name__)
 
 
-@guardian_blueprint.route('/all', methods=['GET'])
-def get_all_guardians():
-  all_guardians = guardian_tb.find({ })
-  res = []
+@guardian_blueprint.route("/me", methods=["GET"])
+@require_auth
+def get_profile():
+    db = get_db()
+    guardian = db.guardians.find_one({"_id": ObjectId(request.guardian_id)})
+    if not guardian:
+        return jsonify({"message": "Guardian not found"}), 404
+    return jsonify({
+        "_id": str(guardian["_id"]),
+        "name": guardian["name"],
+        "email": guardian["email"],
+        "phone": guardian.get("phone", ""),
+    }), 200
 
-  for guardian in all_guardians:
-    guardian["_id"] = str(guardian["_id"]) # convert BSON object into string for serialization
-    res.append(guardian)
-    print(guardian["_id"])
-  
-  return jsonify(res), 200
 
-@guardian_blueprint.route('/<guardian_id>', methods=['GET'])
-def get_one_guardian(guardian_id):
-  person = guardian_tb.find_one({ "_id": ObjectId(guardian_id) })
-  if not person:
-    return jsonify({'message': 'Guardian not found'}), 404
-
-  person["_id"] = str(person["_id"]) 
-  return jsonify(person), 200
-
-@guardian_blueprint.route('/delete/<guardian_id>', methods=['GET'])
-def delete_guardian(guardian_id):
-  res = guardian_tb.delete_one({ "_id": ObjectId(guardian_id) })
-  if not res.acknowledged:
-    return jsonify({'message': 'Guardian not found'}), 404
-  
-  return jsonify({'message': 'Guardian has been deleted'}), 200
-  
-@guardian_blueprint.route('/update/<guardian_id>', methods=['POST'])
-def update_guardian(guardian_id):
-  updated_document = request.get_json()
-  res = guardian_tb.update_one({ "_id": ObjectId(guardian_id) }, { "$set": updated_document })
-  if not res.acknowledged:
-    return jsonify({'message': 'update invalid'}), 404
-  
-  return jsonify({'message': 'Guardian has been updated'}), 200
+@guardian_blueprint.route("/me", methods=["PUT"])
+@require_auth
+def update_profile():
+    data = request.get_json() or {}
+    updates = {k: str(v).strip() for k, v in data.items() if k in {"name", "phone"} and v}
+    if not updates:
+        return jsonify({"message": "No valid fields to update"}), 400
+    get_db().guardians.update_one({"_id": ObjectId(request.guardian_id)}, {"$set": updates})
+    return jsonify({"message": "Profile updated"}), 200

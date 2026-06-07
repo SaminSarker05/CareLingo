@@ -1,170 +1,112 @@
-import { useEffect, useState } from 'react'
-import AddPrescription from './AddPrescription';
+import { useEffect, useState } from 'react';
+import { useNavigate } from 'react-router-dom';
+import { recipientApi } from './api';
+import type { Recipient } from './types';
+import { LANGUAGES } from './types';
+import AddRecipientModal from './components/AddRecipientModal';
 
-function Dashboard() {
+export default function Dashboard() {
+  const navigate = useNavigate();
+  const [recipients, setRecipients] = useState<Recipient[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState('');
+  const [showAddModal, setShowAddModal] = useState(false);
 
-    const [isModalOpen, setIsModalOpen] = useState(false)
-    const [prescriptions, setPrescriptions] = useState([]);
-    // name = "NAME HERE";
-
-    const onSubmit = async () => {
-        // const data = { email: "123456", password: "123456" }
-        // const urlLog = "http://127.0.0.1:5000/login"
-        // const optionsLog = {
-        //     method: "POST",
-        //     headers: {
-        //         "Content-Type": "application/json"
-        //     },
-        //     body: JSON.stringify(data)
-        // }
-        // const responseLog = await fetch(urlLog, optionsLog)
-        // console.log("login response:")
-        // console.log(await responseLog.json())
-        // if (responseLog.status !== 201 && responseLog.status !== 200) {
-        //     const data = await responseLog.json()
-        //     alert(data.message)
-        // }
-
-        const url = "http://127.0.0.1:5000/prescriptions/all"
-        const options = { method: "GET" }
-        const response = await fetch(url, options)
-        console.log(await response.json());
-        console.log("!!")
-        if (response.status !== 201 && response.status !== 200) {
-            const data = await response.json()
-            alert(data.message)
-        } // else {
-        //     updateCallback()
-        // }
+  const fetchRecipients = async () => {
+    try {
+      const data = await recipientApi.list();
+      setRecipients(data);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to load recipients');
+    } finally {
+      setLoading(false);
     }
+  };
 
-    const getMyPrescriptions = async () => {
-        // const data = { email: "123456", password: "123456" }
-        // const urlLog = "http://127.0.0.1:5000/login"
-        // const optionsLog = {
-        //     method: "POST",
-        //     headers: {
-        //         "Content-Type": "application/json"
-        //     },
-        //     body: JSON.stringify(data)
-        // }
-        // const responseLog = await fetch(urlLog, optionsLog)
-        // console.log("login response:")
-        // console.log(await responseLog.json())
-        // if (responseLog.status !== 201 && responseLog.status !== 200) {
-        //     const data = await responseLog.json()
-        //     alert(data.message)
-        // }
+  useEffect(() => {
+    fetchRecipients();
+  }, []);
 
-        const url = "http://127.0.0.1:5000/prescriptions/all"
-        const options = { method: "GET" }
-        const response = await fetch(url, options)
-        // let data;
-        // console.log(data);
-        // console.log("!!")
-        if (response.status !== 201 && response.status !== 200) {
-            const data = await response.json()
-            alert(data.message)
-        }
-        // console.log(await response.json());
-        const presData = await response.json();
-        // data.then((response) => {
-        //     console.log(`Received response: ${response.status}`);
-        // });
-        setPrescriptions(presData);
-        // return presData;
-        // else {
-        //     updateCallback()
-        // }
+  const handleDelete = async (id: string, e: React.MouseEvent) => {
+    e.stopPropagation();
+    if (!confirm('Delete this recipient and all their prescriptions?')) return;
+    try {
+      await recipientApi.delete(id);
+      setRecipients(prev => prev.filter(r => r._id !== id));
+    } catch (err) {
+      alert(err instanceof Error ? err.message : 'Failed to delete recipient');
     }
+  };
 
-    // onSubmit()
-    // getMyPrescriptions();
+  const getLanguageLabel = (code: string) =>
+    LANGUAGES.find(l => l.value === code)?.label ?? code;
 
-    // const prescriptions = [
-    //     { id: 1, medication: 'Cabbage', dosage: '11', instructions: "A" },
-    //     { id: 2, medication: 'Garlic', dosage: "12", instructions: "A" },
-    //     { id: 3, medication: 'Apple', dosage: "13", instructions: "A" },
-    // ];
+  return (
+    <div className="min-h-screen bg-gray-50">
+      <div className="max-w-4xl mx-auto px-6 py-8">
+        <div className="flex items-center justify-between mb-8">
+          <div>
+            <h1 className="text-2xl font-bold text-gray-900">Your Recipients</h1>
+            <p className="text-gray-500 text-sm mt-1">Manage the people you're caring for</p>
+          </div>
+          <button
+            onClick={() => setShowAddModal(true)}
+            className="bg-black text-white px-4 py-2 rounded font-medium text-sm hover:bg-gray-800 transition-colors"
+          >
+            + Add Recipient
+          </button>
+        </div>
 
-    // const prescriptions = getMyPrescriptions();
-    // console.log("EEEEE!!!");
-    // let funny = await getMyPrescriptions();
-    // console.log(funny);
-    // console.log(getMyPrescriptions())
-    // console.log(getMyPrescriptions().then((value) => value));
-    // console.log(getMyPrescriptions().then((value) => value);
+        {loading && <p className="text-gray-400 text-sm">Loading...</p>}
+        {error && <p className="text-red-600 text-sm">{error}</p>}
 
-    useEffect(() => {
-        getMyPrescriptions();
-    }, []); // Empty dependency array to run it only once on mount (ChatGPT)
+        {!loading && !error && recipients.length === 0 && (
+          <div className="text-center py-20 text-gray-400">
+            <p className="text-4xl mb-3">👋</p>
+            <p className="font-medium mb-1">No recipients yet</p>
+            <p className="text-sm">Add someone to start scheduling medication reminders for them.</p>
+          </div>
+        )}
 
-    const onUpdate = () => {
-        closeModal()
-        // fetchContacts()
-    }
-
-    const closeModal = () => {
-        // console.log(prescriptions[2]);
-        setIsModalOpen(false)
-        // setCurrentContact({})
-    }
-
-    const openAddPrescriptionModal = () => {
-        if (!isModalOpen) setIsModalOpen(true)
-    }
-
-    return (
-        <>
-            {/* Welcome, {name}{ } */}
-            <p></p>
-            <table>
-                <thead>
-                    <tr>
-                        <th>Medication</th>
-                        <th>Dosage</th>
-                        <th>Instructions</th>
-                        <th>Schedule</th>
-                        <th>Status</th>
-                        <th>Options</th>
-                    </tr>
-                </thead>
-                <tbody>
-
-                    {prescriptions.map((prescription) => (
-                        <tr key={prescription.id}>
-                            <td>{prescription.medication}</td>
-                            <td>{prescription.dosage}</td>
-                            <td>{prescription.instructions}</td>
-                            <td>{prescription.schedule ?
-                                prescription.schedule.map((day) =>
-                                    <div key={day.day}>{day.day} {day.time}</div>
-                                )
-                                :
-                                "No schedule"}</td>
-                            <td>{prescription.status}</td>
-
-                            <td>
-                                {/* <button onClick={() => updateContact(contact)}>Update</button> */}
-                                <button onClick={() => onDelete(contact.id)}>Delete</button>
-                            </td>
-                        </tr>
-                    ))}
-
-                </tbody>
-            </table>
-
-            <button onClick={openAddPrescriptionModal}>Add</button>
-            {isModalOpen && <div className="modal">
-                <div className="modal-content">
-                    <span className="close" onClick={closeModal}>&times;</span>
-                    <AddPrescription updateCallback={onUpdate} />
+        <div className="grid gap-4 sm:grid-cols-2">
+          {recipients.map(recipient => (
+            <div
+              key={recipient._id}
+              onClick={() => navigate(`/recipients/${recipient._id}`)}
+              className="bg-white rounded-lg border border-gray-200 p-5 cursor-pointer hover:border-gray-400 hover:shadow-sm transition-all"
+            >
+              <div className="flex items-start justify-between">
+                <div>
+                  <h2 className="font-semibold text-gray-900">{recipient.name}</h2>
+                  <p className="text-gray-500 text-sm mt-1">{recipient.phone}</p>
+                  <p className="text-gray-500 text-sm">{getLanguageLabel(recipient.language)}</p>
+                  <p className="text-gray-400 text-xs mt-3">
+                    {recipient.prescriptions.length} prescription
+                    {recipient.prescriptions.length !== 1 ? 's' : ''}
+                  </p>
                 </div>
+                <button
+                  onClick={e => handleDelete(recipient._id, e)}
+                  className="text-gray-300 hover:text-red-500 text-xl leading-none transition-colors p-1"
+                  title="Delete recipient"
+                >
+                  &times;
+                </button>
+              </div>
             </div>
-            }
+          ))}
+        </div>
+      </div>
 
-        </>
-    )
+      {showAddModal && (
+        <AddRecipientModal
+          onClose={() => setShowAddModal(false)}
+          onSuccess={() => {
+            setShowAddModal(false);
+            fetchRecipients();
+          }}
+        />
+      )}
+    </div>
+  );
 }
-
-export default Dashboard

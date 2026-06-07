@@ -1,105 +1,108 @@
-from flask import Blueprint, request, jsonify
-from werkzeug.security import generate_password_hash
+from flask import Blueprint, jsonify, request
 from bson import ObjectId
-import os
-from flask import session, jsonify
+from bson.errors import InvalidId
 
-import pymongo
-from pymongo import MongoClient
-import requests
-import certifi
+from db import get_db
+from auth import require_auth
 
-recipient_blueprint = Blueprint('recipients', __name__)
-
-connection_string = f"mongodb+srv://A:{os.getenv('DB_PASSWORD')}@cluster0.xks5p.mongodb.net/?retryWrites=true&w=majority&appName=Cluster0"
-client = MongoClient(connection_string, tlsCAFile=certifi.where())
-
-# connect with mongodb and set collection variables
-db = client["devfest"]
-recipient_tb = db["recipients"]
-guardian_tb = db["guardian"]
+recipient_blueprint = Blueprint("recipients", __name__)
 
 
-@recipient_blueprint.route('/create', methods=['POST'])
-def create_recipient():
-  if 'user' not in session:
-    return jsonify({'message': 'please log in'}), 404
-  document = request.get_json() # frontend ensures all fields exist
-  document['guardian_id'] = session['user']['id']
-
-  res = recipient_tb.insert_one(document)
-  
-  if not res.acknowledged:
-    return jsonify({'message': 'unable to create'}), 404
-
-  # add to guardian list of recepients
-  guardian_tb.update_one(
-    { "_id": ObjectId(session['user']['id']) },
-    { "$push": { "recipients": res.inserted_id }}
-  )
-
-  return jsonify({'message': 'Recipient has been created'}), 200
+def _serialize(doc: dict) -> dict:
+    doc["_id"] = str(doc["_id"])
+    doc["guardian_id"] = str(doc.get("guardian_id", ""))
+    doc["prescriptions"] = [str(p) for p in doc.get("prescriptions", [])]
+    doc["call_logs"] = [str(c) for c in doc.get("call_logs", [])]
+    return doc
 
 
-@recipient_blueprint.route('/update/<recipient_id>', methods=['POST'])
-def update_recipient(recipient_id):
-    if 'user' not in session:
-        return jsonify({'message': 'please log in'}), 404
-    
-    guardian_id = session['user']['id']
-    guardian = guardian_tb.find_one({"_id": ObjectId(guardian_id)})
-    
-    if not guardian:
-        return jsonify({'message': 'Guardian not found'}), 404
-    
-    recipient_ids = guardian.get('recipients', [])
-    if ObjectId(recipient_id) not in recipient_ids:
-        return jsonify({'message': 'Recipient not associated with this guardian'}), 403
-    
-    updated_document = request.get_json()
-    res = recipient_tb.update_one({"_id": ObjectId(recipient_id)}, {"$set": updated_document})
-    if not res.acknowledged:
-        return jsonify({'message': 'update invalid'}), 404
-    
-    return jsonify({'message': 'Recipient has been updated'}), 200
+def _parse_oid(value: str) -> ObjectId | None:
+    try:
+        return ObjectId(value)
+    except InvalidId:
+        return None
 
 
-@recipient_blueprint.route('/<recipient_id>', methods=['GET'])
-def get_recipient(recipient_id):
-    if 'user' not in session:
-        return jsonify({'message': 'please log in'}), 404
-    
-    guardian_id = session['user']['id']
-    guardian = guardian_tb.find_one({"_id": ObjectId(guardian_id)})
-    
-    if not guardian:
-        return jsonify({'message': 'Guardian not found'}), 404
-    
-    recipient_ids = guardian.get('recipients', [])
-    if ObjectId(recipient_id) not in recipient_ids:
-        return jsonify({'message': 'Recipient not associated with this guardian'}), 403
-    
-    recipient = recipient_tb.find_one({"_id": ObjectId(recipient_id)})
+@recipient_blueprint.route("", methods=["GET"])
+@require_auth
+def list_recipients():
+    db = get_db()
+    recipients = list(db.recipients.find({"guardian_id": ObjectId(request.guardian_id)}))
+    return jsonify([_serialize(r) for r in recipients]), 200
+
+
+@recipient_blueprint.route("/<recipient_id>", methods=["GET"])
+@require_auth
+def get_recipient(recipient_id: str):
+    oid = _parse_oid(recipient_id)
+    if not oid:
+        return jsonify({"message": "Invalid ID"}), 400
+    db = get_db()
+    recipient = db.recipients.find_one({"_id": oid, "guardian_id": ObjectId(request.guardian_id)})
     if not recipient:
-        return jsonify({'message': 'Recipient not found'}), 404
-    
-    recipient['_id'] = str(recipient['_id'])  # convert bson into json
-
-    return jsonify(recipient), 200
+        return jsonify({"message": "Recipient not found"}), 404
+    return jsonify(_serialize(recipient)), 200
 
 
-@recipient_blueprint.route('/all', methods=['GET'])
-def get_all_recipients():
-    if 'user' not in session:
-        return jsonify({'message': 'please log in'}), 404
-    
-    guardian_id = session['user']['id']
-    guardian = guardian_tb.find_one({"_id": ObjectId(guardian_id)})
-    
-    if not guardian:
-        return jsonify({'message': 'user not found'}), 404
-    
-    recipient_ids = guardian.get('recipients', [])
-    recipients = list(recipient_tb.find({"_id": {"$in": recipient_ids}}))
-    
-    return jsonify(recipients), 200
+@recipient_blueprint.route("", methods=["POST"])
+@require_auth
+def create_recipient():
+    data = request.get_json() or {}
+    name = data.get("name", "").strip()
+    phone = data.get("phone", "").strip()
+    language = data.get("language", "").strip()
+    timezone = data.get("timezone", "UTC").strip()
+
+    if not all([name, phone, language]):
+        return jsonify({"message": "name, phone, and language are required"}), 400
+
+    db = get_db()
+    guardian_oid = ObjectId(request.guardian_id)
+    doc = {
+        "guardian_id": guardian_oid,
+        "name": name,
+        "phone": phone,
+        "language": language,
+        "timezone": timezone,
+        "prescriptions": [],
+        "call_logs": [],
+    }
+    result = db.recipients.insert_one(doc)
+    db.guardians.update_one({"_id": guardian_oid}, {"$push": {"recipients": result.inserted_id}})
+    return jsonify({"_id": str(result.inserted_id), "message": "Recipient created"}), 201
+
+
+@recipient_blueprint.route("/<recipient_id>", methods=["PUT"])
+@require_auth
+def update_recipient(recipient_id: str):
+    oid = _parse_oid(recipient_id)
+    if not oid:
+        return jsonify({"message": "Invalid ID"}), 400
+    data = request.get_json() or {}
+    updates = {k: v for k, v in data.items() if k in {"name", "phone", "language", "timezone"} and v}
+    if not updates:
+        return jsonify({"message": "No valid fields to update"}), 400
+    result = get_db().recipients.update_one(
+        {"_id": oid, "guardian_id": ObjectId(request.guardian_id)},
+        {"$set": updates},
+    )
+    if result.matched_count == 0:
+        return jsonify({"message": "Recipient not found"}), 404
+    return jsonify({"message": "Recipient updated"}), 200
+
+
+@recipient_blueprint.route("/<recipient_id>", methods=["DELETE"])
+@require_auth
+def delete_recipient(recipient_id: str):
+    oid = _parse_oid(recipient_id)
+    if not oid:
+        return jsonify({"message": "Invalid ID"}), 400
+    db = get_db()
+    guardian_oid = ObjectId(request.guardian_id)
+    result = db.recipients.delete_one({"_id": oid, "guardian_id": guardian_oid})
+    if result.deleted_count == 0:
+        return jsonify({"message": "Recipient not found"}), 404
+    db.guardians.update_one({"_id": guardian_oid}, {"$pull": {"recipients": oid}})
+    db.prescriptions.delete_many({"recipient_id": oid})
+    db.call_logs.delete_many({"recipient_id": oid})
+    return jsonify({"message": "Recipient deleted"}), 200

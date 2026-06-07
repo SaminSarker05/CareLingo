@@ -1,5 +1,22 @@
-secret.txt
-backend/venv
+# Secrets
 backend/.env
-backend/__pycache__
-backend/routes/__pycache__
+secret.txt
+
+# Python
+backend/venv/
+backend/__pycache__/
+backend/**/__pycache__/
+**/__pycache__/
+backend/flask_session/
+backend/routes/flask_session/
+
+# macOS
+.DS_Store
+**/.DS_Store
+
+# Node
+frontend/node_modules/
+frontend/dist/
+
+# Study notes (intentionally not in the public repo)
+SYSTEM_DESIGN.md

@@ -97,7 +97,7 @@ def check_prescriptions():
         print("YES")
         scheduled_time_dt = datetime.strptime(entry['time'], '%H:%M')
         time_difference = abs((scheduled_time_dt - current_time_dt).total_seconds() / 60)
-        if time_difference <= 20:
+        if time_difference <= 30:
             recipient_id = document['recipient_id']
             make_call(recipient_id, document)
             print(f"Prescription due for {document['_id']} at {current_time} on {current_day}")
