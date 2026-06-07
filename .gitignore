@@ -17,6 +17,7 @@ backend/routes/flask_session/
 # Node
 frontend/node_modules/
 frontend/dist/
+frontend/src/output.css
 
 # Study notes (intentionally not in the public repo)
 SYSTEM_DESIGN.md
