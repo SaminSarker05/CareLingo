@@ -1,34 +1,52 @@
-from flask import Blueprint, jsonify, request
-from bson import ObjectId
-from bson.errors import InvalidId
+from datetime import datetime, timedelta, timezone
 
-from db import get_db
+from flask import Blueprint, g, jsonify
+
+import config
+import validation as v
 from auth import require_auth
+from db import get_db
+from routes.recipients import owned_recipient
+from serialize import to_json
 
 call_log_blueprint = Blueprint("call_logs", __name__)
 
 
-def _serialize(doc: dict) -> dict:
-    doc["_id"] = str(doc["_id"])
-    doc["recipient_id"] = str(doc.get("recipient_id", ""))
-    doc["prescription_id"] = str(doc.get("prescription_id", ""))
-    if "timestamp" in doc:
-        doc["timestamp"] = doc["timestamp"].isoformat()
-    return doc
-
-
-@call_log_blueprint.route("/recipient/<recipient_id>", methods=["GET"])
+@call_log_blueprint.get("/recipient/<recipient_id>")
 @require_auth
-def get_call_logs(recipient_id: str):
-    try:
-        r_oid = ObjectId(recipient_id)
-    except InvalidId:
-        return jsonify({"message": "Invalid ID"}), 400
+def list_calls(recipient_id):
+    recipient = owned_recipient(recipient_id)
+    return jsonify(to_json(list(
+        get_db().call_logs.find({"recipient_id": recipient["_id"]}).sort("timestamp", -1).limit(50)
+    )))
 
+
+@call_log_blueprint.get("/ringing")
+@require_auth
+def ringing():
+    """The oldest call still ringing in this guardian's browser, or null."""
     db = get_db()
-    recipient = db.recipients.find_one({"_id": r_oid, "guardian_id": ObjectId(request.guardian_id)})
+    cutoff = datetime.now(timezone.utc) - timedelta(seconds=config.RING_SECONDS)
+    call = db.call_logs.find_one(
+        {"guardian_id": g.guardian_id, "status": "ringing", "timestamp": {"$gte": cutoff}}, sort=[("timestamp", 1)]
+    )
+    if not call:
+        return jsonify(None)
+    recipient = db.recipients.find_one({"_id": call["recipient_id"]})
     if not recipient:
-        return jsonify({"message": "Recipient not found"}), 404
+        return jsonify(None)
+    return jsonify(to_json({**call, "recipient": {k: recipient[k] for k in ("_id", "name", "phone", "language")}}))
 
-    logs = list(db.call_logs.find({"recipient_id": r_oid}).sort("timestamp", -1).limit(50))
-    return jsonify([_serialize(log) for log in logs]), 200
+
+@call_log_blueprint.post("/<call_id>/<action>")
+@require_auth
+def respond(call_id, action):
+    status = {"answer": "answered", "decline": "missed"}.get(action)
+    if not status:
+        raise v.ApiError("Not found", 404)
+    result = get_db().call_logs.update_one(
+        {"_id": v.oid(call_id), "guardian_id": g.guardian_id, "status": "ringing"}, {"$set": {"status": status}}
+    )
+    if not result.matched_count:
+        raise v.ApiError("This call has already ended", 409)
+    return jsonify(status=status)

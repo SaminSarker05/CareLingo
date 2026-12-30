@@ -1,138 +1,93 @@
-from flask import Blueprint, jsonify, request
-from bson import ObjectId
-from bson.errors import InvalidId
+from datetime import datetime, timezone
+from zoneinfo import ZoneInfo
 
-from db import get_db
+from flask import Blueprint, jsonify
+
+import messages
+import validation as v
 from auth import require_auth
+from db import get_db
+from routes.recipients import owned_recipient
+from scheduler import call_recipient
+from serialize import to_json
 
 prescription_blueprint = Blueprint("prescriptions", __name__)
 
-_VALID_DAYS = {"Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"}
-_VALID_STATUSES = {"active", "paused", "done"}
+_WORDS = {
+    "medication": lambda d: v.text(d, "medication", "Medication"),
+    "dosage": lambda d: v.text(d, "dosage", "Dose"),
+    "instructions": lambda d: v.text(d, "instructions", "Note", 300, required=False),
+    "dosage_translated": lambda d: v.text(d, "dosage_translated", "Translation", 300, required=False),
+    "instructions_translated": lambda d: v.text(d, "instructions_translated", "Translation", 600, required=False),
+}
 
 
-def _serialize(doc: dict) -> dict:
-    doc["_id"] = str(doc["_id"])
-    if "recipient_id" in doc:
-        doc["recipient_id"] = str(doc["recipient_id"])
-    return doc
-
-
-def _parse_oid(value: str) -> ObjectId | None:
-    try:
-        return ObjectId(value)
-    except InvalidId:
-        return None
-
-
-def _guardian_owns_recipient(db, recipient_id: ObjectId, guardian_id: ObjectId) -> bool:
-    return db.recipients.find_one({"_id": recipient_id, "guardian_id": guardian_id}) is not None
-
-
-@prescription_blueprint.route("/recipient/<recipient_id>", methods=["GET"])
-@require_auth
-def list_for_recipient(recipient_id: str):
-    r_oid = _parse_oid(recipient_id)
-    if not r_oid:
-        return jsonify({"message": "Invalid ID"}), 400
-    db = get_db()
-    if not _guardian_owns_recipient(db, r_oid, ObjectId(request.guardian_id)):
-        return jsonify({"message": "Not authorized"}), 403
-    prescriptions = list(db.prescriptions.find({"recipient_id": r_oid}))
-    return jsonify([_serialize(p) for p in prescriptions]), 200
-
-
-@prescription_blueprint.route("/<prescription_id>", methods=["GET"])
-@require_auth
-def get_prescription(prescription_id: str):
-    oid = _parse_oid(prescription_id)
-    if not oid:
-        return jsonify({"message": "Invalid ID"}), 400
-    db = get_db()
-    prescription = db.prescriptions.find_one({"_id": oid})
+def _owned(prescription_id) -> tuple[dict, dict]:
+    prescription = get_db().prescriptions.find_one({"_id": v.oid(prescription_id)})
     if not prescription:
-        return jsonify({"message": "Prescription not found"}), 404
-    if not _guardian_owns_recipient(db, prescription["recipient_id"], ObjectId(request.guardian_id)):
-        return jsonify({"message": "Not authorized"}), 403
-    return jsonify(_serialize(prescription)), 200
+        raise v.ApiError("Medication not found", 404)
+    return prescription, owned_recipient(prescription["recipient_id"])
 
 
-@prescription_blueprint.route("", methods=["POST"])
+@prescription_blueprint.post("")
 @require_auth
 def create_prescription():
-    data = request.get_json() or {}
-    recipient_id = data.get("recipient_id", "")
-    medication = data.get("medication", "").strip()
-    dosage = data.get("dosage", "").strip()
-    instructions = data.get("instructions", "").strip()
-    schedule = data.get("schedule", [])
-
-    if not all([recipient_id, medication, dosage]):
-        return jsonify({"message": "recipient_id, medication, and dosage are required"}), 400
-
-    r_oid = _parse_oid(recipient_id)
-    if not r_oid:
-        return jsonify({"message": "Invalid recipient ID"}), 400
-
-    for entry in schedule:
-        if entry.get("day") not in _VALID_DAYS:
-            return jsonify({"message": f"Invalid day: {entry.get('day')}"}), 400
-
-    db = get_db()
-    if not _guardian_owns_recipient(db, r_oid, ObjectId(request.guardian_id)):
-        return jsonify({"message": "Recipient not found or not authorized"}), 403
-
-    doc = {
-        "recipient_id": r_oid,
-        "medication": medication,
-        "dosage": dosage,
-        "instructions": instructions,
-        "schedule": schedule,
-        "status": "active",
-    }
-    result = db.prescriptions.insert_one(doc)
-    db.recipients.update_one({"_id": r_oid}, {"$push": {"prescriptions": result.inserted_id}})
-    return jsonify({"_id": str(result.inserted_id), "message": "Prescription created"}), 201
-
-
-@prescription_blueprint.route("/<prescription_id>", methods=["PUT"])
-@require_auth
-def update_prescription(prescription_id: str):
-    oid = _parse_oid(prescription_id)
-    if not oid:
-        return jsonify({"message": "Invalid ID"}), 400
-    data = request.get_json() or {}
-    allowed = {"medication", "dosage", "instructions", "schedule", "status"}
-    updates = {k: v for k, v in data.items() if k in allowed}
-    if "status" in updates and updates["status"] not in _VALID_STATUSES:
-        return jsonify({"message": "status must be active, paused, or done"}), 400
-    if not updates:
-        return jsonify({"message": "No valid fields to update"}), 400
-    db = get_db()
-    prescription = db.prescriptions.find_one({"_id": oid})
-    if not prescription:
-        return jsonify({"message": "Prescription not found"}), 404
-    if not _guardian_owns_recipient(db, prescription["recipient_id"], ObjectId(request.guardian_id)):
-        return jsonify({"message": "Not authorized"}), 403
-    db.prescriptions.update_one({"_id": oid}, {"$set": updates})
-    return jsonify({"message": "Prescription updated"}), 200
-
-
-@prescription_blueprint.route("/<prescription_id>", methods=["DELETE"])
-@require_auth
-def delete_prescription(prescription_id: str):
-    oid = _parse_oid(prescription_id)
-    if not oid:
-        return jsonify({"message": "Invalid ID"}), 400
-    db = get_db()
-    prescription = db.prescriptions.find_one({"_id": oid})
-    if not prescription:
-        return jsonify({"message": "Prescription not found"}), 404
-    if not _guardian_owns_recipient(db, prescription["recipient_id"], ObjectId(request.guardian_id)):
-        return jsonify({"message": "Not authorized"}), 403
-    db.prescriptions.delete_one({"_id": oid})
-    db.recipients.update_one(
-        {"_id": prescription["recipient_id"]},
-        {"$pull": {"prescriptions": oid}},
+    data = v.body()
+    recipient = owned_recipient(data.get("recipient_id"))
+    doc = {key: check(data) for key, check in _WORDS.items()}
+    doc.update(
+        recipient_id=recipient["_id"],
+        schedule=v.schedule(data),
+        status="active",
+        active_since=datetime.now(timezone.utc),
     )
-    return jsonify({"message": "Prescription deleted"}), 200
+    doc["message"] = messages.build(doc, recipient["language"])
+    get_db().prescriptions.insert_one(doc)
+    return jsonify(to_json(doc)), 201
+
+
+@prescription_blueprint.put("/<prescription_id>")
+@require_auth
+def update_prescription(prescription_id):
+    prescription, recipient = _owned(prescription_id)
+    data = v.body()
+    updates = {key: check(data) for key, check in _WORDS.items() if key in data}
+    # New English wording makes an old hand-written translation wrong
+    for key in ("dosage", "instructions"):
+        if key in updates and updates[key] != prescription[key] and f"{key}_translated" not in data:
+            updates[f"{key}_translated"] = ""
+    if "schedule" in data:
+        updates["schedule"] = v.schedule(data)
+    if "status" in data:
+        updates["status"] = v.status(data)
+    if not updates:
+        raise v.ApiError("Nothing to update")
+
+    rescheduled = "schedule" in updates and updates["schedule"] != prescription["schedule"]
+    resumed = updates.get("status") == "active" and prescription["status"] != "active"
+    if rescheduled or resumed:
+        updates["active_since"] = datetime.now(timezone.utc)
+    if any(updates.get(k, prescription.get(k)) != prescription.get(k) for k in _WORDS):
+        updates["message"] = messages.build({**prescription, **updates}, recipient["language"])
+    get_db().prescriptions.update_one({"_id": prescription["_id"]}, {"$set": updates})
+    return jsonify(to_json({**prescription, **updates}))
+
+
+@prescription_blueprint.delete("/<prescription_id>")
+@require_auth
+def delete_prescription(prescription_id):
+    prescription, _ = _owned(prescription_id)
+    get_db().prescriptions.delete_one({"_id": prescription["_id"]})
+    return jsonify(message="Deleted")
+
+
+@prescription_blueprint.post("/<prescription_id>/call")
+@require_auth
+def call_now(prescription_id):
+    prescription, recipient = _owned(prescription_id)
+    now = datetime.now(timezone.utc)
+    local = now.astimezone(ZoneInfo(recipient["timezone"]))
+    entry = call_recipient(recipient, prescription, "test", local.date().isoformat(), local.strftime("%H:%M"), now)
+    if entry["status"] == "failed":
+        raise v.ApiError("The call could not be placed", 502)
+    return jsonify(to_json(entry)), 201

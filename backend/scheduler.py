@@ -1,146 +1,77 @@
-import os
 import logging
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
-from deep_translator import GoogleTranslator
-from twilio.rest import Client as TwilioClient
-from twilio.twiml.voice_response import VoiceResponse
 from apscheduler.schedulers.background import BackgroundScheduler
+from pymongo.errors import DuplicateKeyError
 
+import config
+import messages
+import schedule
+from calls import get_provider
 from db import get_db
 
 log = logging.getLogger(__name__)
 
-# Maps Twilio language codes → Google Translate target codes
-_TWILIO_TO_TRANSLATE: dict[str, str] = {
-    "en-US": "en",
-    "en-GB": "en",
-    "hi-IN": "hi",
-    "cmn-CN": "zh-CN",
-    "yue-HK": "zh-TW",
-    "arb": "ar",
-    "ta-IN": "ta",
-    "vi-VN": "vi",
-    "es-ES": "es",
-    "fr-FR": "fr",
-    "de-DE": "de",
-    "pt-BR": "pt",
-    "ko-KR": "ko",
-    "ja-JP": "ja",
-}
 
-_twilio: TwilioClient | None = None
-
-
-def _get_twilio() -> TwilioClient:
-    global _twilio
-    if _twilio is None:
-        _twilio = TwilioClient(
-            os.getenv("TWILIO_ACCOUNT_SID"),
-            os.getenv("TWILIO_AUTH_TOKEN"),
-        )
-    return _twilio
-
-
-def _translate(text: str, language_code: str) -> str:
-    target = _TWILIO_TO_TRANSLATE.get(language_code, "en")
-    if target == "en":
-        return text
-    try:
-        return GoogleTranslator(source="en", target=target).translate(text)
-    except Exception as exc:
-        log.warning("Translation failed for language %s: %s", language_code, exc)
-        return text
-
-
-def _make_call(recipient: dict, prescription: dict) -> tuple[str | None, str]:
-    phone = recipient.get("phone", "")
-    language = recipient.get("language", "en-US")
-    medication = prescription.get("medication", "your medication")
-    dosage = prescription.get("dosage", "")
-
-    english_message = (
-        f"Hello! It is time to take your medication: {medication}."
-        f" Your dosage is {dosage}. Please take it now."
-    )
-    message = _translate(english_message, language)
-
-    response = VoiceResponse()
-    response.say(message, language=language, loop=2)
-
-    from_number = os.getenv("TWILIO_PHONE_NUMBER", "+18885925103")
-    try:
-        call = _get_twilio().calls.create(
-            to=phone,
-            from_=from_number,
-            twiml=response.to_xml(),
-        )
-        log.info("Call placed to %s (SID=%s)", phone, call.sid)
-        return call.sid, "success"
-    except Exception as exc:
-        log.error("Call to %s failed: %s", phone, exc)
-        return None, "failed"
-
-
-def check_and_call() -> None:
+def call_recipient(recipient: dict, prescription: dict, kind: str, date: str, hhmm: str, now: datetime) -> dict | None:
+    """Log the call, then place it. Returns None if this dose was already called."""
     db = get_db()
-    now = datetime.now(timezone.utc)
-    current_day = now.strftime("%A")
-    today_str = now.strftime("%Y-%m-%d")
+    entry = {
+        "guardian_id": recipient["guardian_id"],
+        "recipient_id": recipient["_id"],
+        "prescription_id": prescription["_id"],
+        "kind": kind,
+        "timestamp": now,
+        "date": date,
+        "scheduled_time": hhmm,
+        "medication": prescription["medication"],
+        "message": prescription["message"],
+        "call_sid": None,
+        "status": "preparing",
+    }
+    try:
+        # Inserting first claims the dose: the unique index rejects a second call
+        entry["_id"] = db.call_logs.insert_one(entry).inserted_id
+    except DuplicateKeyError:
+        return None
 
+    if not prescription["message"]["complete"]:
+        rebuilt = messages.build(prescription, recipient["language"])
+        if rebuilt["complete"]:
+            db.prescriptions.update_one({"_id": prescription["_id"]}, {"$set": {"message": rebuilt}})
+            entry["message"] = rebuilt
+
+    status, sid = get_provider().place(recipient["phone"], entry["message"]["segments"])
+    entry.update(status=status, call_sid=sid, timestamp=datetime.now(timezone.utc) if kind == "test" else now)
+    db.call_logs.update_one(
+        {"_id": entry["_id"]},
+        {"$set": {k: entry[k] for k in ("status", "call_sid", "message", "timestamp")}},
+    )
+    return entry
+
+
+def check_and_call(now: datetime | None = None) -> None:
+    db = get_db()
+    now = now or datetime.now(timezone.utc)
+    db.call_logs.update_many(
+        {"status": {"$in": ["ringing", "preparing"]}, "timestamp": {"$lt": now - timedelta(seconds=config.RING_SECONDS)}},
+        {"$set": {"status": "missed"}},
+    )
     for prescription in db.prescriptions.find({"status": "active"}):
-        for entry in prescription.get("schedule", []):
-            if entry.get("day") != current_day:
-                continue
-
-            scheduled_time = entry.get("time", "")
-            if not scheduled_time:
-                continue
-
-            # Only fire within a 1-minute window of the scheduled time
-            try:
-                h, m = scheduled_time.split(":")
-                sched_minutes = int(h) * 60 + int(m)
-                now_minutes = now.hour * 60 + now.minute
-                if abs(now_minutes - sched_minutes) > 1:
-                    continue
-            except (ValueError, AttributeError):
-                continue
-
-            # Deduplication: skip if a call was already logged today at this time
-            if db.call_logs.find_one({
-                "prescription_id": prescription["_id"],
-                "date": today_str,
-                "scheduled_time": scheduled_time,
-            }):
-                continue
-
+        try:
             recipient = db.recipients.find_one({"_id": prescription["recipient_id"]})
             if not recipient:
                 continue
-
-            call_sid, status = _make_call(recipient, prescription)
-
-            log_entry = {
-                "recipient_id": prescription["recipient_id"],
-                "prescription_id": prescription["_id"],
-                "timestamp": now,
-                "status": status,
-                "call_sid": call_sid,
-                "day": current_day,
-                "scheduled_time": scheduled_time,
-                "date": today_str,
-            }
-            result = db.call_logs.insert_one(log_entry)
-            db.recipients.update_one(
-                {"_id": prescription["recipient_id"]},
-                {"$push": {"call_logs": result.inserted_id}},
-            )
+            for day, hhmm in schedule.due(prescription, recipient["timezone"], now, config.GRACE_MINUTES):
+                call_recipient(recipient, prescription, "scheduled", day.isoformat(), hhmm, now)
+        except Exception:
+            # One bad record must not stop everyone else's reminders
+            log.exception("Reminder check failed for prescription %s", prescription["_id"])
 
 
 def start_scheduler() -> BackgroundScheduler:
-    scheduler = BackgroundScheduler()
-    scheduler.add_job(check_and_call, "interval", minutes=1, id="prescription_check")
+    scheduler = BackgroundScheduler(timezone="UTC")
+    scheduler.add_job(check_and_call, "interval", seconds=10, id="reminders", max_instances=1, coalesce=True)
     scheduler.start()
-    log.info("Prescription reminder scheduler started")
+    log.info("Reminder scheduler started (%s calls)", config.CALL_PROVIDER)
     return scheduler

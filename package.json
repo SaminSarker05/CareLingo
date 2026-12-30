@@ -1,0 +1,15 @@
+{
+  "name": "carelingo",
+  "private": true,
+  "scripts": {
+    "setup": "bash scripts/setup.sh",
+    "dev": "concurrently -k -n db,api,web -c gray,blue,green \"npm:db\" \"npm:api\" \"npm:web\"",
+    "db": "bash scripts/db.sh",
+    "api": "cd backend && .venv/bin/python app.py",
+    "web": "npm --prefix frontend run dev",
+    "seed": "cd backend && .venv/bin/python seed.py",
+    "test": "cd backend && .venv/bin/python -m pytest -q",
+    "check": "npm --prefix frontend run lint && npm --prefix frontend run build"
+  },
+  "devDependencies": { "concurrently": "^9.1.0" }
+}

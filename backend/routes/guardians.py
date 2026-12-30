@@ -1,33 +1,32 @@
-from flask import Blueprint, jsonify, request
-from bson import ObjectId
+from flask import Blueprint, g, jsonify
 
-from db import get_db
+import validation as v
 from auth import require_auth
+from db import get_db
+from serialize import to_json
 
 guardian_blueprint = Blueprint("guardians", __name__)
 
 
-@guardian_blueprint.route("/me", methods=["GET"])
+@guardian_blueprint.get("/me")
 @require_auth
 def get_profile():
-    db = get_db()
-    guardian = db.guardians.find_one({"_id": ObjectId(request.guardian_id)})
+    guardian = get_db().guardians.find_one({"_id": g.guardian_id}, {"password_hash": 0})
     if not guardian:
-        return jsonify({"message": "Guardian not found"}), 404
-    return jsonify({
-        "_id": str(guardian["_id"]),
-        "name": guardian["name"],
-        "email": guardian["email"],
-        "phone": guardian.get("phone", ""),
-    }), 200
+        raise v.ApiError("Please log in again", 401)
+    return jsonify(to_json(guardian))
 
 
-@guardian_blueprint.route("/me", methods=["PUT"])
+@guardian_blueprint.put("/me")
 @require_auth
 def update_profile():
-    data = request.get_json() or {}
-    updates = {k: str(v).strip() for k, v in data.items() if k in {"name", "phone"} and v}
+    data = v.body()
+    updates = {}
+    if "name" in data:
+        updates["name"] = v.text(data, "name", "Name")
+    if "phone" in data:
+        updates["phone"] = v.phone(data)
     if not updates:
-        return jsonify({"message": "No valid fields to update"}), 400
-    get_db().guardians.update_one({"_id": ObjectId(request.guardian_id)}, {"$set": updates})
-    return jsonify({"message": "Profile updated"}), 200
+        raise v.ApiError("Nothing to update")
+    get_db().guardians.update_one({"_id": g.guardian_id}, {"$set": updates})
+    return jsonify(message="Saved")
