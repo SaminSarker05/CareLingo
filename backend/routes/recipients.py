@@ -1,7 +1,9 @@
-from datetime import datetime, timedelta, timezone
+from datetime import timedelta
 
 from flask import Blueprint, g, jsonify
 
+import clock
+import config
 import messages
 import schedule
 import validation as v
@@ -26,14 +28,14 @@ def next_color() -> int:
 
 
 def _with_summary(recipient: dict) -> dict:
-    db, now = get_db(), datetime.now(timezone.utc)
+    db, now = get_db(), clock.now()
     prescriptions = list(db.prescriptions.find({"recipient_id": recipient["_id"]}))
     calls = list(db.call_logs.find({"recipient_id": recipient["_id"], "timestamp": {"$gte": now - timedelta(days=8)}}))
     return to_json({
         **recipient,
         "prescriptions": prescriptions,
         "next_dose": schedule.next_dose(prescriptions, recipient["timezone"], now),
-        "week": schedule.week(prescriptions, calls, recipient["timezone"], now),
+        "week": schedule.week(prescriptions, calls, recipient["timezone"], now, config.GRACE_MINUTES),
     })
 
 
@@ -53,6 +55,8 @@ def get_recipient(recipient_id):
 @require_auth
 def create_recipient():
     data = v.body()
+    if get_db().recipients.count_documents({"guardian_id": g.guardian_id}) >= config.MAX_PEOPLE:
+        raise v.ApiError(f"An account can have up to {config.MAX_PEOPLE} people")
     doc = {
         "guardian_id": g.guardian_id,
         "name": v.text(data, "name", "Name"),
@@ -78,7 +82,7 @@ def update_recipient(recipient_id):
     for p in db.prescriptions.find({"recipient_id": recipient["_id"]}):
         changes = {}
         if updates.get("timezone", recipient["timezone"]) != recipient["timezone"]:
-            changes["active_since"] = datetime.now(timezone.utc)
+            changes["active_since"] = clock.now()
         if new_language != recipient["language"]:
             # A hand-written translation belongs to the old language
             changes.update(instructions_translated="", dosage_translated="")

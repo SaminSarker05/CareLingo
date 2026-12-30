@@ -1,77 +1,133 @@
 import logging
-from datetime import datetime, timedelta, timezone
+import threading
+import time
+from datetime import datetime, timedelta
 
 from apscheduler.schedulers.background import BackgroundScheduler
 from pymongo.errors import DuplicateKeyError
 
+import clock
 import config
 import messages
 import schedule
 from calls import get_provider
-from db import get_db
+from db import ensure_indexes, get_db
 
 log = logging.getLogger(__name__)
 
+started = False
+last_check: datetime | None = None  # when check_and_call last finished, even with errors
 
-def call_recipient(recipient: dict, prescription: dict, kind: str, date: str, hhmm: str, now: datetime) -> dict | None:
+
+def call_recipient(recipient: dict, prescription: dict, kind: str, date: str, hhmm: str) -> dict | None:
     """Log the call, then place it. Returns None if this dose was already called."""
-    db = get_db()
+    calls = get_db().call_logs
     entry = {
         "guardian_id": recipient["guardian_id"],
         "recipient_id": recipient["_id"],
         "prescription_id": prescription["_id"],
         "kind": kind,
-        "timestamp": now,
+        "timestamp": clock.now(),
         "date": date,
         "scheduled_time": hhmm,
         "medication": prescription["medication"],
         "message": prescription["message"],
         "call_sid": None,
-        "status": "preparing",
+        "status": "placing",
     }
     try:
         # Inserting first claims the dose: the unique index rejects a second call
-        entry["_id"] = db.call_logs.insert_one(entry).inserted_id
+        entry["_id"] = calls.insert_one(entry).inserted_id
     except DuplicateKeyError:
         return None
-
-    if not prescription["message"]["complete"]:
-        rebuilt = messages.build(prescription, recipient["language"])
-        if rebuilt["complete"]:
-            db.prescriptions.update_one({"_id": prescription["_id"]}, {"$set": {"message": rebuilt}})
-            entry["message"] = rebuilt
-
+    # Providers report failure instead of raising, so a claim is never left behind by one
     status, sid = get_provider().place(recipient["phone"], entry["message"]["segments"])
-    entry.update(status=status, call_sid=sid, timestamp=datetime.now(timezone.utc) if kind == "test" else now)
-    db.call_logs.update_one(
-        {"_id": entry["_id"]},
-        {"$set": {k: entry[k] for k in ("status", "call_sid", "message", "timestamp")}},
-    )
+    entry.update(status=status, call_sid=sid)
+    calls.update_one({"_id": entry["_id"]}, {"$set": {"status": status, "call_sid": sid}})
     return entry
 
 
-def check_and_call(now: datetime | None = None) -> None:
-    db = get_db()
-    now = now or datetime.now(timezone.utc)
-    db.call_logs.update_many(
-        {"status": {"$in": ["ringing", "preparing"]}, "timestamp": {"$lt": now - timedelta(seconds=config.RING_SECONDS)}},
+def settle_old_calls(now: datetime) -> None:
+    calls = get_db().call_logs
+    calls.update_many(
+        {"status": "ringing", "shown_at": {"$lt": now - timedelta(seconds=config.RING_SECONDS)}},
         {"$set": {"status": "missed"}},
     )
-    for prescription in db.prescriptions.find({"status": "active"}):
-        try:
-            recipient = db.recipients.find_one({"_id": prescription["recipient_id"]})
-            if not recipient:
-                continue
-            for day, hhmm in schedule.due(prescription, recipient["timezone"], now, config.GRACE_MINUTES):
-                call_recipient(recipient, prescription, "scheduled", day.isoformat(), hhmm, now)
-        except Exception:
-            # One bad record must not stop everyone else's reminders
-            log.exception("Reminder check failed for prescription %s", prescription["_id"])
+    calls.update_many(
+        {"status": "waiting", "timestamp": {"$lt": now - timedelta(minutes=config.WAIT_MINUTES)}},
+        {"$set": {"status": "missed"}},
+    )
+    # The process died between claiming a dose and recording the outcome
+    stuck = {"status": "placing", "timestamp": {"$lt": now - timedelta(seconds=30)}}
+    if config.CALL_PROVIDER == "simulated":
+        calls.delete_many(stuck)  # nothing rang, so free the dose to be called again
+    else:
+        calls.update_many(stuck, {"$set": {"status": "failed"}})  # it may have rung; never risk a second dose
 
 
-def start_scheduler() -> BackgroundScheduler:
+def check_and_call() -> None:
+    global last_check
+    try:
+        settle_old_calls(clock.now())
+        db = get_db()
+        for prescription in db.prescriptions.find({"status": "active"}):
+            try:
+                recipient = db.recipients.find_one({"_id": prescription["recipient_id"]})
+                if not recipient:
+                    continue
+                for day, hhmm in schedule.due(prescription, recipient["timezone"], clock.now(), config.GRACE_MINUTES):
+                    call_recipient(recipient, prescription, "scheduled", day.isoformat(), hhmm)
+            except Exception:
+                # One bad record must not stop everyone else's reminders
+                log.exception("Reminder check failed for prescription %s", prescription["_id"])
+    finally:
+        last_check = clock.now()
+
+
+def retry_translations() -> None:
+    """Runs apart from the reminder check, so a slow translation service can't delay a call."""
+    db = get_db()
+    for prescription in db.prescriptions.find({"status": "active", "message.complete": False}).limit(5):
+        recipient = db.recipients.find_one({"_id": prescription["recipient_id"]})
+        if not recipient:
+            continue
+        message = messages.build(prescription, recipient["language"], previous=prescription)
+        if message["complete"]:
+            # Matching the old message means an edit made meanwhile is never overwritten
+            db.prescriptions.update_one(
+                {"_id": prescription["_id"], "message": prescription["message"]}, {"$set": {"message": message}}
+            )
+
+
+def is_stuck() -> bool:
+    return started and (last_check is None or clock.now() - last_check > timedelta(minutes=2))
+
+
+def is_healthy() -> bool:
+    return started and not is_stuck()
+
+
+def start_scheduler() -> None:
+    global started, last_check
     scheduler = BackgroundScheduler(timezone="UTC")
-    scheduler.add_job(check_and_call, "interval", seconds=10, id="reminders", max_instances=1, coalesce=True)
+    options = {"max_instances": 1, "coalesce": True}
+    scheduler.add_job(check_and_call, "interval", seconds=10, id="reminders", **options)
+    scheduler.add_job(retry_translations, "interval", minutes=15, id="translations", **options)
+    last_check = clock.now()
     scheduler.start()
+    started = True
     log.info("Reminder scheduler started (%s calls)", config.CALL_PROVIDER)
-    return scheduler
+
+
+def start_when_database_is_ready() -> None:
+    """The unique index must exist before any call is placed, so wait for the database, however long it takes."""
+    def run():
+        while True:
+            try:
+                ensure_indexes()
+                break
+            except Exception as exc:
+                log.warning("Waiting for the database: %s", type(exc).__name__)
+                time.sleep(10)
+        start_scheduler()
+    threading.Thread(target=run, name="startup", daemon=True).start()

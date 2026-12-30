@@ -3,45 +3,61 @@ import { callApi, errorText } from '../api';
 import { CALLS_CHANGED, announceCallsChanged } from '../lib/events';
 import { colorsOf } from '../lib/format';
 import { htmlLang, languageOf } from '../lib/phrases';
-import { startRinging } from '../lib/ringtone';
-import { speak, stopSpeaking } from '../lib/speech';
+import { startRinging, unlockSoundOnFirstTap } from '../lib/ringtone';
+import { speak, stopSpeaking, type SpeechResult } from '../lib/speech';
 import type { RingingCall } from '../types';
 import Capsule from './Capsule';
-import { PlayButton, SpokenText } from './Spoken';
+import { PlayButton, SpeechProblem, SpokenText } from './Spoken';
 
 /** Stands in for the patient's phone while calls are simulated. */
 export default function IncomingCall() {
   const [call, setCall] = useState<RingingCall | null>(null);
   const [answered, setAnswered] = useState(false);
   const [error, setError] = useState('');
+  const [speech, setSpeech] = useState<SpeechResult>('ok');
   const dialog = useRef<HTMLDialogElement>(null);
+  const responding = useRef(false); // from tapping a button until the call is closed
 
   const poll = useCallback(async () => {
+    if (responding.current) return;
     try {
-      setCall(await callApi.ringing());
+      const next = await callApi.next();
+      // An answer may have been tapped while this request was on its way
+      if (!responding.current) setCall(next);
     } catch {
       // The page itself reports connection problems; keep listening
     }
   }, []);
 
-  // While ringing this also notices when the call times out. Once answered, leave it on screen.
+  useEffect(() => unlockSoundOnFirstTap(), []);
   useEffect(() => {
-    if (answered) return;
-    void poll();
-    const timer = setInterval(poll, 3000);
+    let last = 0;
+    // A hidden tab can still ring, so keep asking, but less often
+    const tick = () => {
+      if (document.hidden && Date.now() - last < 14000) return;
+      last = Date.now();
+      void poll();
+    };
+    tick();
+    const timer = setInterval(tick, 3000);
     window.addEventListener(CALLS_CHANGED, poll);
+    document.addEventListener('visibilitychange', poll);
     return () => {
       clearInterval(timer);
       window.removeEventListener(CALLS_CHANGED, poll);
+      document.removeEventListener('visibilitychange', poll);
     };
-  }, [answered, poll]);
+  }, [poll]);
 
   const id = call?._id;
   const name = call?.recipient.name;
   useEffect(() => {
     if (!id) return;
+    setError('');
     const el = dialog.current!;
     if (!el.open) el.showModal();
+    // Focus the call itself, so a key pressed mid-typing can't answer or decline it
+    el.focus();
     return () => el.close();
   }, [id]);
   useEffect(() => {
@@ -59,29 +75,36 @@ export default function IncomingCall() {
 
   const close = () => {
     stopSpeaking();
+    responding.current = false;
     setCall(null);
     setAnswered(false);
-    setError('');
+    setSpeech('ok');
     announceCallsChanged();
   };
   const respond = async (action: 'answer' | 'decline') => {
+    if (responding.current) return;
+    responding.current = true;
+    setError('');
     try {
       await callApi.respond(call._id, action);
     } catch (err) {
+      responding.current = false; // still ringing: they can tap again, or the next poll moves on
       setError(errorText(err));
       return;
     }
     if (action === 'decline') return close();
     setAnswered(true);
-    void speak(call.message.segments);
+    setSpeech(await speak(call.message.segments));
   };
 
   const { recipient, message } = call;
   return (
     <dialog
       ref={dialog}
+      tabIndex={-1}
       aria-label={`Call to ${recipient.name}`}
-      onCancel={e => { e.preventDefault(); if (answered) close(); else void respond('decline'); }}
+      onKeyDown={e => { if (e.key === 'Escape') { e.preventDefault(); if (answered) close(); } }}
+      onCancel={e => e.preventDefault()}
       style={{ ...colorsOf(recipient.color), background: 'var(--a)', color: 'var(--on-a)' }}
       className="min-h-[34rem] w-[min(23rem,calc(100vw-1.5rem))] rounded-[2.5rem] p-7 open:flex open:flex-col"
     >
@@ -107,16 +130,17 @@ export default function IncomingCall() {
 
       {error && <p role="alert" className="mb-3 rounded-xl bg-white px-3 py-2 text-alert">{error}</p>}
       {answered ? (
-        <div className="flex flex-wrap items-center gap-2 text-ink">
-          <PlayButton segments={message.segments} label="Hear it again" />
-          <button type="button" onClick={close} className="btn btn-main flex-1">Hang up</button>
-        </div>
-      ) : error ? (
-        <button type="button" onClick={close} className="btn btn-main">Close</button>
+        <>
+          <div className="mb-2"><SpeechProblem result={speech} /></div>
+          <div className="flex flex-wrap items-center gap-2 text-ink">
+            <PlayButton segments={message.segments} label="Hear it again" onPlay={() => setSpeech('ok')} />
+            <button type="button" onClick={close} className="btn btn-main flex-1">Hang up</button>
+          </div>
+        </>
       ) : (
         <div className="grid grid-cols-2 gap-2">
           <button type="button" onClick={() => respond('decline')} className="btn btn-main">Don't answer</button>
-          <button type="button" onClick={() => respond('answer')} className="btn bg-white text-ink hover:bg-butter" autoFocus>Answer</button>
+          <button type="button" onClick={() => respond('answer')} className="btn bg-white text-ink hover:bg-butter">Answer</button>
         </div>
       )}
     </dialog>

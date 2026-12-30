@@ -25,7 +25,9 @@ body {
 
 button, select, summary { cursor: pointer; }
 button:disabled { cursor: default; }
-:focus-visible { outline: 3px solid var(--color-cobalt); outline-offset: 2px; }
+/* Dark ring with a white gap, so it shows on the paper, on ink and on every capsule color */
+:focus-visible { outline: 3px solid var(--color-ink); outline-offset: 2px; box-shadow: 0 0 0 2px white; }
+dialog:focus-visible { outline: none; box-shadow: none; }
 
 dialog { color: inherit; margin: auto; }
 dialog::backdrop { background: rgb(23 32 61 / 0.45); }
@@ -73,13 +75,12 @@ dialog::backdrop { background: rgb(23 32 61 / 0.45); }
 .lid {
   display: flex; flex-direction: column; align-items: center; justify-content: space-between;
   height: 76px; padding: 9px 0 13px; border-radius: 14px; border: 0;
-  background: color-mix(in srgb, white 24%, var(--a)); color: var(--on-a); font-weight: 600; font-size: 1.0625rem;
+  background: color-mix(in srgb, var(--shade) 16%, var(--a)); color: var(--on-a); font-weight: 600; font-size: 1.0625rem;
 }
-.lid[data-state="empty"] { background: color-mix(in srgb, white 12%, var(--a)); }
+.lid[data-state="empty"] { background: color-mix(in srgb, var(--shade) 16%, var(--a)); }
 .lid[data-state="upcoming"], .lid[data-state="on"] { background: white; color: var(--color-ink); }
 .lid[data-state="answered"], .lid[data-state="placed"] { background: var(--b); color: var(--color-ink); }
 .lid[data-state="missed"] { background: var(--color-ink); color: white; }
-.lid[data-today="true"] { box-shadow: 0 0 0 2.5px var(--color-ink); }
 button.lid { height: 78px; font-size: 0.9375rem; }
 button.lid:hover { box-shadow: 0 0 0 2px var(--color-ink); }
 

@@ -17,7 +17,9 @@ prescriptions
   schedule      [{ day: "Monday", time: "08:30" }]   24-hour, in the recipient's timezone
   status        active | paused | done
   active_since  doses due before this moment never ring
-  message       { english, segments: [{ lang, text }], missing: [], complete }
+  message       { language, english, segments: [{ lang, text }], complete,
+                  parts: { dosage, instructions: { text, source } } }
+                  source: builtin | yours | google | missing
 
 call_logs
   guardian_id, recipient_id, prescription_id
@@ -25,6 +27,7 @@ call_logs
   timestamp     UTC
   date, scheduled_time    the dose, in the recipient's timezone
   medication, message     copied, so history survives edits
-  status        preparing | ringing | answered | missed | placed | failed
+  shown_at      when it started ringing in a browser
+  status        placing | waiting | ringing | answered | missed | placed | failed
   call_sid      Twilio only
   Unique on (prescription_id, date, scheduled_time) for scheduled calls.

@@ -18,7 +18,8 @@ export function ErrorNote({ children }: { children: ReactNode }) {
 interface FormProps {
   submit: string;
   busy: string;
-  onSubmit: () => Promise<void>;
+  /** Return false to stay on the form without an error, such as after showing a warning. */
+  onSubmit: () => Promise<void | false>;
   children: ReactNode;
 }
 
@@ -30,7 +31,7 @@ export function Form({ submit, busy, onSubmit, children }: FormProps) {
     setError('');
     setSending(true);
     try {
-      await onSubmit();
+      if ((await onSubmit()) === false) setSending(false);
     } catch (err) {
       setError(errorText(err));
       setSending(false);

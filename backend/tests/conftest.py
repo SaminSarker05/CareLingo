@@ -2,21 +2,31 @@ import os
 import sys
 from pathlib import Path
 
-os.environ.update(SECRET_KEY="t" * 40, DB_NAME="carelingo_test", CALL_PROVIDER="simulated",
+os.environ.update(SECRET_KEY="t" * 40, DB_NAME="carelingo_test", CALL_PROVIDER="simulated", SIGNUP_CODE="", APP_ENV="test",
                   MONGODB_URI=os.getenv("TEST_MONGODB_URI", "mongodb://127.0.0.1:27018"))
 sys.path.insert(0, str(Path(__file__).parent.parent))
 
 import pytest
 
+import clock
 import messages
 from app import app
 from db import ensure_indexes, get_db
+from rate_limits import limiter
+
+limiter.enabled = False  # test_production.py switches it on
 
 
 @pytest.fixture(autouse=True)
 def offline(monkeypatch):
     """Tests never reach the real translation service."""
     monkeypatch.setattr(messages, "translate", lambda value, language: f"<{language}:{value}>")
+
+
+@pytest.fixture
+def at(monkeypatch):
+    """at(moment) sets the time everywhere in the backend."""
+    return lambda moment: monkeypatch.setattr(clock, "now", lambda: moment)
 
 
 @pytest.fixture

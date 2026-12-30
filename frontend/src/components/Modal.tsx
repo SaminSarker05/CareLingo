@@ -12,6 +12,8 @@ export default function Modal({ title, onClose, children }: ModalProps) {
   useEffect(() => {
     const dialog = ref.current!;
     if (!dialog.open) dialog.showModal();
+    // showModal() focuses the first button, which is Close; forms mark a better place to start
+    dialog.querySelector<HTMLElement>('[data-autofocus]')?.focus();
     return () => dialog.close();
   }, []);
   return (

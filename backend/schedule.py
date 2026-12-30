@@ -48,25 +48,30 @@ def next_dose(prescriptions: list[dict], tz_name: str, now: datetime) -> dict | 
     return {"at": at, "time": hhmm, "day": day.strftime("%A"), "in_days": (day - today).days, "medication": medication}
 
 
-def week(prescriptions: list[dict], calls: list[dict], tz_name: str, now: datetime) -> list[dict]:
-    """Monday to Sunday: the state shown in each pill box compartment."""
+def week(prescriptions: list[dict], calls: list[dict], tz_name: str, now: datetime, grace_minutes: int) -> list[dict]:
+    """Monday to Sunday: the state shown in each pill box compartment. Bad news outranks good."""
     tz = ZoneInfo(tz_name)
     today = now.astimezone(tz).date()
     monday = today - timedelta(days=today.weekday())
+    scheduled = [c for c in calls if c["kind"] == "scheduled"]
+    called = {(c["prescription_id"], c["date"], c["scheduled_time"]) for c in scheduled}
     result = []
     for offset in range(7):
         day = monday + timedelta(days=offset)
-        statuses = {c["status"] for c in calls if c["kind"] == "scheduled" and c["date"] == day.isoformat()}
-        slots = [s for p in prescriptions if p["status"] == "active" for s in _slots(p, day, tz)]
+        statuses = {c["status"] for c in scheduled if c["date"] == day.isoformat()}
+        uncalled = [
+            at for p in prescriptions if p["status"] == "active"
+            for hhmm, at in _slots(p, day, tz) if (p["_id"], day.isoformat(), hhmm) not in called
+        ]
         if statuses & {"missed", "failed"}:
             state = "missed"
-        elif any(at > now for _, at in slots) or "ringing" in statuses:
+        elif any(now - at >= timedelta(minutes=grace_minutes) for at in uncalled):
+            state = "norecord"
+        elif uncalled or statuses & {"preparing", "placing", "waiting", "ringing"}:
             state = "upcoming"
         elif "answered" in statuses:
             state = "answered"
-        elif "placed" in statuses:
-            state = "placed"
         else:
-            state = "norecord" if slots else "empty"
+            state = "placed" if statuses else "empty"
         result.append({"day": day.strftime("%A"), "date": day.isoformat(), "state": state, "today": day == today})
     return result

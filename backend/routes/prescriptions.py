@@ -1,21 +1,23 @@
-from datetime import datetime, timezone
 from zoneinfo import ZoneInfo
 
 from flask import Blueprint, jsonify
 
+import clock
+import config
 import messages
 import validation as v
 from auth import require_auth
 from db import get_db
 from routes.recipients import owned_recipient
 from scheduler import call_recipient
+from rate_limits import limiter
 from serialize import to_json
 
 prescription_blueprint = Blueprint("prescriptions", __name__)
 
 _WORDS = {
     "medication": lambda d: v.text(d, "medication", "Medication"),
-    "dosage": lambda d: v.text(d, "dosage", "Dose"),
+    "dosage": v.dosage,
     "instructions": lambda d: v.text(d, "instructions", "Note", 300, required=False),
     "dosage_translated": lambda d: v.text(d, "dosage_translated", "Translation", 300, required=False),
     "instructions_translated": lambda d: v.text(d, "instructions_translated", "Translation", 600, required=False),
@@ -34,12 +36,14 @@ def _owned(prescription_id) -> tuple[dict, dict]:
 def create_prescription():
     data = v.body()
     recipient = owned_recipient(data.get("recipient_id"))
+    if get_db().prescriptions.count_documents({"recipient_id": recipient["_id"]}) >= config.MAX_MEDICATIONS:
+        raise v.ApiError(f"A person can have up to {config.MAX_MEDICATIONS} medications")
     doc = {key: check(data) for key, check in _WORDS.items()}
     doc.update(
         recipient_id=recipient["_id"],
         schedule=v.schedule(data),
         status="active",
-        active_since=datetime.now(timezone.utc),
+        active_since=clock.now(),
     )
     doc["message"] = messages.build(doc, recipient["language"])
     get_db().prescriptions.insert_one(doc)
@@ -66,9 +70,9 @@ def update_prescription(prescription_id):
     rescheduled = "schedule" in updates and updates["schedule"] != prescription["schedule"]
     resumed = updates.get("status") == "active" and prescription["status"] != "active"
     if rescheduled or resumed:
-        updates["active_since"] = datetime.now(timezone.utc)
+        updates["active_since"] = clock.now()
     if any(updates.get(k, prescription.get(k)) != prescription.get(k) for k in _WORDS):
-        updates["message"] = messages.build({**prescription, **updates}, recipient["language"])
+        updates["message"] = messages.build({**prescription, **updates}, recipient["language"], previous=prescription)
     get_db().prescriptions.update_one({"_id": prescription["_id"]}, {"$set": updates})
     return jsonify(to_json({**prescription, **updates}))
 
@@ -82,12 +86,13 @@ def delete_prescription(prescription_id):
 
 
 @prescription_blueprint.post("/<prescription_id>/call")
+@limiter.limit("20/minute")
 @require_auth
 def call_now(prescription_id):
     prescription, recipient = _owned(prescription_id)
-    now = datetime.now(timezone.utc)
+    now = clock.now()
     local = now.astimezone(ZoneInfo(recipient["timezone"]))
-    entry = call_recipient(recipient, prescription, "test", local.date().isoformat(), local.strftime("%H:%M"), now)
+    entry = call_recipient(recipient, prescription, "test", local.date().isoformat(), local.strftime("%H:%M"))
     if entry["status"] == "failed":
         raise v.ApiError("The call could not be placed", 502)
     return jsonify(to_json(entry)), 201

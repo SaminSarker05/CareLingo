@@ -61,11 +61,24 @@ def test_next_dose_wraps_to_next_week_and_skips_paused():
     assert schedule.next_dose([med("Monday", "10:00", status="paused")], "UTC", now) is None
 
 
+def week_of(slots, calls, now):
+    p = {**med("Monday", "08:00"), "_id": 1, "schedule": [{"day": d, "time": t} for d, t in slots]}
+    rows = [{"kind": k, "prescription_id": 1, "date": d, "scheduled_time": t, "status": s} for k, d, t, s in calls]
+    return [d["state"] for d in schedule.week([p], rows, "UTC", now, 10)]
+
+
 def test_week_states():
-    now = datetime(2026, 1, 7, 12, 0, tzinfo=UTC)  # Wednesday
-    p = {**med("Monday", "08:00"), "schedule": [{"day": d, "time": "08:00"} for d in ("Monday", "Tuesday", "Wednesday", "Friday")]}
-    calls = [{"kind": "scheduled", "date": "2026-01-05", "status": "answered"},
-             {"kind": "scheduled", "date": "2026-01-06", "status": "missed"},
-             {"kind": "test", "date": "2026-01-08", "status": "answered"}]
-    states = [d["state"] for d in schedule.week([p], calls, "UTC", now)]
+    slots = [(d, "08:00") for d in ("Monday", "Tuesday", "Wednesday", "Friday")]
+    calls = [("scheduled", "2026-01-05", "08:00", "answered"), ("scheduled", "2026-01-06", "08:00", "missed"),
+             ("test", "2026-01-08", "08:00", "answered")]
+    states = week_of(slots, calls, datetime(2026, 1, 7, 12, 0, tzinfo=UTC))  # Wednesday noon
     assert states == ["answered", "missed", "norecord", "empty", "upcoming", "empty", "empty"]
+
+
+def test_week_does_not_tick_a_day_with_an_uncalled_dose():
+    slots, answered = [("Monday", "08:00"), ("Monday", "20:00")], [("scheduled", "2026-01-05", "08:00", "answered")]
+    assert week_of(slots, answered, datetime(2026, 1, 5, 12, 0, tzinfo=UTC))[0] == "upcoming"
+    assert week_of(slots, answered, datetime(2026, 1, 5, 20, 5, tzinfo=UTC))[0] == "upcoming"  # may still ring late
+    assert week_of(slots, answered, datetime(2026, 1, 5, 23, 0, tzinfo=UTC))[0] == "norecord"
+    both = answered + [("scheduled", "2026-01-05", "20:00", "answered")]
+    assert week_of(slots, both, datetime(2026, 1, 5, 23, 0, tzinfo=UTC))[0] == "answered"

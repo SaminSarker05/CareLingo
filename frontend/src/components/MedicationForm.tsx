@@ -1,8 +1,8 @@
 import { useState } from 'react';
 import { prescriptionApi } from '../api';
-import { placeOf } from '../lib/format';
+import { clock, minutesNow, placeOf } from '../lib/format';
 import { COMMON_NOTES } from '../lib/phrases';
-import { DAYS_OF_WEEK, type Prescription, type Recipient } from '../types';
+import { DAYS_OF_WEEK, type Call, type Prescription, type Recipient } from '../types';
 import { Field, Form } from './Form';
 import Modal from './Modal';
 import { DayPicker } from './PillBox';
@@ -28,30 +28,46 @@ function Suggestions({ options, value, onPick }: { options: string[]; value: str
 interface MedicationFormProps {
   person: Recipient;
   medication?: Prescription;
+  calls?: Call[];
   onClose: () => void;
   onSaved: () => void;
 }
 
-export default function MedicationForm({ person, medication: existing, onClose, onSaved }: MedicationFormProps) {
+export default function MedicationForm({ person, medication: existing, calls = [], onClose, onSaved }: MedicationFormProps) {
   const [medication, setMedication] = useState(existing?.medication ?? '');
   const [dosage, setDosage] = useState(existing?.dosage ?? '');
   const [instructions, setInstructions] = useState(existing?.instructions ?? '');
   const [days, setDays] = useState(existing ? [...new Set(existing.schedule.map(s => s.day))] : DAYS_OF_WEEK);
   const [times, setTimes] = useState(existing ? [...new Set(existing.schedule.map(s => s.time))].sort() : ['08:00']);
 
+  // Moving a dose that was already heard today to a later time would prompt a second dose
+  const today = person.week.find(d => d.today)!;
+  const heard = calls.find(c => c.prescription_id === existing?._id && c.kind === 'scheduled'
+    && c.date === today.date && ['answered', 'placed'].includes(c.status));
+  const repeat = heard && days.includes(today.day) && times.find(time => {
+    const [h, m] = time.split(':').map(Number);
+    return h * 60 + m >= minutesNow(person.timezone) && !existing!.schedule.some(s => s.day === today.day && s.time === time);
+  });
+  const [accepted, setAccepted] = useState('');
+
   const submit = async () => {
     if (!days.length) throw new Error('Tap at least one day');
+    if (repeat && accepted !== repeat) {
+      setAccepted(repeat);
+      return false;
+    }
     const body = { medication, dosage, instructions, schedule: days.flatMap(day => times.map(time => ({ day, time }))) };
     await (existing ? prescriptionApi.update(existing._id, body) : prescriptionApi.create(person._id, body));
     onSaved();
   };
+  const warning = !!repeat && accepted === repeat;
 
   const allDays = days.length === 7;
   return (
     <Modal title={existing ? `Edit ${existing.medication}` : `New medication for ${person.name}`} onClose={onClose}>
-      <Form submit={existing ? 'Save' : 'Add medication'} busy="Saving..." onSubmit={submit}>
+      <Form submit={warning ? 'Save and call again today' : existing ? 'Save' : 'Add medication'} busy="Saving..." onSubmit={submit}>
         <Field label="Medication">
-          <input className="input" value={medication} onChange={e => setMedication(e.target.value)} placeholder="Metformin" maxLength={100} required autoFocus />
+          <input className="input" value={medication} onChange={e => setMedication(e.target.value)} placeholder="Metformin" maxLength={100} required data-autofocus />
         </Field>
         <div>
           <Field label="Dose">
@@ -98,6 +114,11 @@ export default function MedicationForm({ person, medication: existing, onClose, 
           </Field>
           <Suggestions options={COMMON_NOTES} value={instructions} onPick={setInstructions} />
         </div>
+        {warning && (
+          <p role="alert" ref={el => el?.scrollIntoView({ block: 'center' })} className="rounded-2xl bg-butter p-4">
+            {person.name} already got today's {clock(heard!.scheduled_time)} call for this. Saving will call again today at {clock(repeat)}, which could lead to a second dose.
+          </p>
+        )}
       </Form>
     </Modal>
   );

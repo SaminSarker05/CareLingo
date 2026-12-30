@@ -1,0 +1,32 @@
+# Render Blueprint: one free web service that runs the website, the API and the reminder scheduler.
+services:
+  - type: web
+    name: carelingo
+    runtime: python
+    plan: free
+    region: virginia
+    branch: main
+    autoDeployTrigger: checksPass
+    buildCommand: >-
+      pip install -r backend/requirements.txt &&
+      npm --prefix frontend ci --include=dev &&
+      npm --prefix frontend run build
+    # One worker, no --preload: the scheduler is a thread inside it
+    startCommand: gunicorn --chdir backend --workers 1 --threads 8 --timeout 60 --bind 0.0.0.0:$PORT wsgi:app
+    healthCheckPath: /api/live
+    envVars:
+      - key: APP_ENV
+        value: production
+      - key: PYTHON_VERSION
+        value: 3.12.8
+      - key: NODE_VERSION
+        value: 24.20.0
+      - key: CALL_PROVIDER
+        value: simulated
+      - key: SECRET_KEY
+        generateValue: true
+      # Render asks for these two when the service is created
+      - key: MONGODB_URI
+        sync: false
+      - key: SIGNUP_CODE
+        sync: false

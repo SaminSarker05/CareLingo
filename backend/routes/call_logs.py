@@ -1,7 +1,9 @@
-from datetime import datetime, timedelta, timezone
+from datetime import timedelta
 
 from flask import Blueprint, g, jsonify
+from pymongo import ReturnDocument
 
+import clock
 import config
 import validation as v
 from auth import require_auth
@@ -21,18 +23,25 @@ def list_calls(recipient_id):
     )))
 
 
-@call_log_blueprint.get("/ringing")
+@call_log_blueprint.post("/next")
 @require_auth
-def ringing():
-    """The oldest call still ringing in this guardian's browser, or null."""
-    db = get_db()
-    cutoff = datetime.now(timezone.utc) - timedelta(seconds=config.RING_SECONDS)
+def next_call():
+    """The call ringing in this guardian's browser, or null.
+
+    Calls ring one at a time. A waiting call only starts its ring time when it is
+    first shown here, so doses due together don't expire behind each other.
+    """
+    db, now = get_db(), clock.now()
+    mine = {"guardian_id": g.guardian_id}
     call = db.call_logs.find_one(
-        {"guardian_id": g.guardian_id, "status": "ringing", "timestamp": {"$gte": cutoff}}, sort=[("timestamp", 1)]
+        {**mine, "status": "ringing", "shown_at": {"$gte": now - timedelta(seconds=config.RING_SECONDS)}}
+    ) or db.call_logs.find_one_and_update(
+        {**mine, "status": "waiting", "timestamp": {"$gte": now - timedelta(minutes=config.WAIT_MINUTES)}},
+        {"$set": {"status": "ringing", "shown_at": now}},
+        sort=[("timestamp", 1), ("_id", 1)],
+        return_document=ReturnDocument.AFTER,
     )
-    if not call:
-        return jsonify(None)
-    recipient = db.recipients.find_one({"_id": call["recipient_id"]})
+    recipient = call and db.recipients.find_one({"_id": call["recipient_id"]})
     if not recipient:
         return jsonify(None)
     return jsonify(to_json({**call, "recipient": {k: recipient[k] for k in ("_id", "name", "phone", "language", "color")}}))

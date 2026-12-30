@@ -1,6 +1,7 @@
 """Real phone calls. Twilio reports acceptance only, so the status is 'placed', not 'answered'."""
 import logging
 
+from twilio.http.http_client import TwilioHttpClient
 from twilio.rest import Client
 from twilio.twiml.voice_response import VoiceResponse
 
@@ -21,7 +22,7 @@ def twiml(segments: list[dict]) -> str:
 
 def place(phone: str, segments: list[dict]) -> tuple[str, str | None]:
     try:
-        client = Client(config.TWILIO_ACCOUNT_SID, config.TWILIO_AUTH_TOKEN)
+        client = Client(config.TWILIO_ACCOUNT_SID, config.TWILIO_AUTH_TOKEN, http_client=TwilioHttpClient(timeout=10))
         call = client.calls.create(to=phone, from_=config.TWILIO_PHONE_NUMBER, twiml=twiml(segments))
         return "placed", call.sid
     except Exception as exc:

@@ -16,32 +16,86 @@ def shape(value):
     return len(value) if isinstance(value, list) else "text"
 
 
-@pytest.mark.parametrize("language", messages.PHRASES)
-def test_every_language_is_complete_and_offline(language, monkeypatch):
+@pytest.fixture
+def no_network(monkeypatch):
     monkeypatch.setattr(messages, "translate", lambda *a: pytest.fail("used the network"))
+
+
+BUILTIN_DOSES = ["500 mg", "1 tablet", "2 capsules", "3 drops", "1/2 tablet", "0.5 tablet", "half a pill", "1-2 tablets", "10 units"]
+
+
+@pytest.mark.parametrize("language", messages.PHRASES)
+def test_every_language_is_complete_and_offline(language, no_network):
     assert shape(messages.PHRASES[language]) == shape(messages.PHRASES["en-US"])
     for note in messages.PHRASES["en-US"]["notes"].values():
-        for dose in ("500 mg", "1 tablet", "2 capsules", "3 drops"):
+        for dose in BUILTIN_DOSES:
             built = messages.build(rx(dosage=dose, instructions=note), language)
             assert built["complete"] and len(built["segments"]) == 1
             spoken = built["segments"][0]["text"]
             assert "Metformin" in spoken and "{" not in spoken
             if language != "en-US":
-                assert note not in spoken and dose not in spoken or dose == "500 mg"
+                assert note not in spoken
+                assert dose == "500 mg" or dose not in spoken
+
+
+@pytest.mark.parametrize("language", messages.PHRASES)
+def test_wording_never_says_eat_or_swallow(language):
+    p = messages.PHRASES[language]
+    words = " ".join([p["take"], p["dose"], *p["notes"].values()]).lower()
+    for oral in ("swallow", "eat ", "drink", "吃", "服用", "食藥", "飲み", "飲む", "드세요", "드실", "복용", "uống", "nehmen", "tome", "tómelo", "prenez", "تناول"):
+        assert oral not in words
+
+
+@pytest.mark.parametrize("dose, spoken", [
+    ("1 tablet", "una pastilla"), ("2 tablets.", "2 pastillas"), ("½ tablet", "media pastilla"),
+    ("1-2 tablets", "1 a 2 pastillas"), ("1 to 2 pills", "1 a 2 pastillas"), ("1,000 IU", "1000 IU"), ("2.5 ml", "2.5 ml"),
+])
+def test_doses_in_spanish(dose, spoken, no_network):
+    assert messages.build(rx(dosage=dose), "es-ES")["parts"]["dosage"]["text"] == spoken
+
+
+@pytest.mark.parametrize("dose, ok", [
+    ("0 tablets", False), ("0", False), ("0.0 mg", False), (".", False), ("--", False),
+    ("0.5 mg", True), ("½ tablet", True), ("10 units", True), ("one tablet", True), ("0.05%", True),
+])
+def test_impossible_doses_are_rejected(dose, ok):
+    assert messages.valid_dose(dose) is ok
 
 
 def test_failed_translation_is_flagged_and_spoken_in_english(monkeypatch):
     monkeypatch.setattr(messages, "translate", lambda *a: None)
-    built = messages.build(rx(instructions="Avoid grapefruit."), "hi-IN")
-    assert not built["complete"] and built["missing"] == ["instructions"]
-    assert [s["lang"] for s in built["segments"]] == ["hi-IN", "en-US", "hi-IN"]
-    assert built["segments"][1]["text"] == "Avoid grapefruit."
+    built = messages.build(rx(dosage="1 puff", instructions="Avoid grapefruit."), "hi-IN")
+    assert not built["complete"]
+    assert {k: p["source"] for k, p in built["parts"].items()} == {"dosage": "missing", "instructions": "missing"}
+    assert [s["lang"] for s in built["segments"]] == ["hi-IN", "en-US"]
+    assert built["segments"][1]["text"] == "The dose is 1 puff. Avoid grapefruit."
 
 
-def test_guardians_own_translation_wins(monkeypatch):
-    monkeypatch.setattr(messages, "translate", lambda *a: pytest.fail("used the network"))
+def test_guardians_own_translation_wins(no_network):
     built = messages.build(rx(instructions="Avoid grapefruit.", instructions_translated="चकोतरा न खाएँ।"), "hi-IN")
-    assert built["complete"] and "चकोतरा न खाएँ।" in built["segments"][0]["text"]
+    assert built["complete"] and built["parts"]["instructions"]["source"] == "yours"
+    assert "चकोतरा न खाएँ।" in built["segments"][0]["text"]
+
+
+def test_good_google_translation_survives_an_unrelated_edit(monkeypatch):
+    before = rx(instructions="Avoid grapefruit.")
+    before["message"] = messages.build(before, "hi-IN")
+    monkeypatch.setattr(messages, "translate", lambda *a: None)  # Google goes down
+    assert messages.build({**before, "medication": "Other"}, "hi-IN", previous=before)["complete"]
+    assert not messages.build({**before, "instructions": "Changed."}, "hi-IN", previous=before)["complete"]
+    assert not messages.build(before, "es-ES", previous=before)["complete"]
+
+
+def test_real_translate_sets_a_timeout_and_survives_failure(monkeypatch):
+    import requests
+    seen = {}
+    def fake_send(self, request, **kwargs):
+        seen.update(kwargs)
+        raise requests.Timeout()
+    monkeypatch.undo()
+    monkeypatch.setattr(requests.Session, "send", fake_send)
+    assert messages.translate("Avoid grapefruit.", "hi-IN") is None
+    assert seen["timeout"] == 5
 
 
 def test_braces_in_user_text_are_safe():
@@ -55,7 +109,7 @@ def test_twiml_speaks_each_segment_twice_and_escapes():
 
 def test_twilio_success_and_failure(monkeypatch):
     class Fake:
-        def __init__(self, *a): self.calls = self
+        def __init__(self, *a, http_client): self.calls = self; assert http_client.timeout == 10
         def create(self, **k): self.sid = "CA1"; return self
     monkeypatch.setattr(twilio_provider, "Client", Fake)
     assert twilio_provider.place("+1", []) == ("placed", "CA1")

@@ -1,9 +1,11 @@
 export interface ScheduleEntry { day: string; time: string }
 export interface Segment { lang: string; text: string }
+export type PartName = 'dosage' | 'instructions';
+export interface Part { text: string | null; source: 'builtin' | 'yours' | 'google' | 'missing' }
 export interface Message {
   english: string;
   segments: Segment[];
-  missing: ('dosage' | 'instructions')[];
+  parts: Partial<Record<PartName, Part>>;
   complete: boolean;
 }
 
@@ -33,9 +35,10 @@ export interface Recipient extends PersonFields {
   week: WeekDay[];
 }
 
-export type CallStatus = 'preparing' | 'ringing' | 'answered' | 'placed' | 'missed' | 'failed';
+export type CallStatus = 'placing' | 'waiting' | 'ringing' | 'answered' | 'placed' | 'missed' | 'failed';
 export interface Call {
   _id: string;
+  prescription_id: string;
   kind: 'scheduled' | 'test';
   timestamp: string;
   date: string;
@@ -47,6 +50,8 @@ export interface Call {
 export interface RingingCall extends Call {
   recipient: { _id: string; name: string; phone: string; language: string; color: number };
 }
+
+export interface Settings { calls: 'simulated' | 'twilio'; invite_only: boolean }
 
 export const DAYS_OF_WEEK = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'];
 

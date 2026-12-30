@@ -11,12 +11,12 @@ from validation import DAYS
 EMAIL, PASSWORD = "demo@carelingo.test", "carelingo-demo"
 PEOPLE = [
     ("Asha Verma", "+12125550101", "hi-IN", "America/New_York", [
-        ("Metformin", "500 mg", "Take it with food.", DAYS, ["08:00", "20:00"]),
+        ("Metformin", "500 mg", "With food.", DAYS, ["08:00", "20:00"]),
         ("Vitamin D", "1 tablet", "", ["Sunday"], ["09:00"])]),
     ("Chen Wei", "+12125550102", "cmn-CN", "America/Los_Angeles", [
-        ("Amlodipine", "1 tablet", "Take it with a full glass of water.", DAYS, ["09:00"])]),
+        ("Amlodipine", "1 tablet", "With a full glass of water.", DAYS, ["09:00"])]),
     ("Lucía Romero", "+12125550103", "es-ES", "America/Bogota", [
-        ("Atorvastatin", "1 tablet", "Take it before going to bed.", ["Monday", "Wednesday", "Friday"], ["21:30"])]),
+        ("Atorvastatin", "1 tablet", "Before going to bed.", ["Monday", "Wednesday", "Friday"], ["21:30"])]),
 ]
 
 

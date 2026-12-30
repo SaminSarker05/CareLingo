@@ -11,7 +11,8 @@ def get_db():
     if _client is None:
         tls = {"tlsCAFile": certifi.where()} if config.MONGODB_URI.startswith("mongodb+srv") else {}
         # tz_aware: timestamps must reach the browser marked as UTC, or it shows the wrong hour
-        _client = MongoClient(config.MONGODB_URI, tz_aware=True, serverSelectionTimeoutMS=5000, **tls)
+        _client = MongoClient(config.MONGODB_URI, tz_aware=True, serverSelectionTimeoutMS=4000,
+                              connectTimeoutMS=4000, socketTimeoutMS=20000, **tls)
     return _client[config.DB_NAME]
 
 

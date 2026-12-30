@@ -2,12 +2,14 @@ import { useEffect, useState } from 'react';
 import AuthModal, { type AuthMode } from '../components/AuthModal';
 import { PlayButton } from '../components/Spoken';
 import { useAuth } from '../context/AuthContext';
+import { useSettings } from '../lib/useSettings';
 import { LANGUAGES, htmlLang, languageOf, sampleReminder, textDir, type LanguageCode } from '../lib/phrases';
 
 const TOUR: LanguageCode[] = ['hi-IN', 'es-ES', 'cmn-CN', 'arb', 'vi-VN', 'ko-KR', 'ta-IN', 'fr-FR'];
 
 export default function Home() {
   const { expired } = useAuth();
+  const settings = useSettings();
   const [mode, setMode] = useState<AuthMode | null>(expired ? 'login' : null);
   const [code, setCode] = useState<LanguageCode>(TOUR[0]);
   const [touring, setTouring] = useState(() => !matchMedia('(prefers-reduced-motion: reduce)').matches);
@@ -27,8 +29,11 @@ export default function Home() {
         <div>
           <h1 className="text-5xl leading-[1.02] font-extrabold text-balance sm:text-6xl">Medicine reminders in their own language</h1>
           <p className="mt-6 max-w-md text-xl text-soft">
-            You set the schedule. CareLingo calls the person you care for and tells them what to take, in words they grew up with.
+            You set the schedule. When a dose is due, CareLingo calls and says what it's time for, in words they grew up with.
           </p>
+          {settings?.calls === 'simulated' && (
+            <p className="mt-4 max-w-md text-soft">For now, calls ring in this browser while CareLingo is open. They don't reach a phone yet.</p>
+          )}
           <div className="mt-8 flex flex-wrap gap-3">
             <button className="btn btn-main" onClick={() => setMode('signup')}>Create an account</button>
             <button className="btn btn-quiet" onClick={() => setMode('login')}>Log in</button>

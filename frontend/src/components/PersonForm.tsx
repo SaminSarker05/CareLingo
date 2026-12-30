@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { recipientApi } from '../api';
 import { MY_TIMEZONE, placeOf } from '../lib/format';
 import { LANGUAGES, htmlLang, languageOf } from '../lib/phrases';
+import { useSettings } from '../lib/useSettings';
 import { TIMEZONES, type Recipient } from '../types';
 import { Field, Form } from './Form';
 import Modal from './Modal';
@@ -36,7 +37,7 @@ export default function PersonForm({ person, onClose, onSaved }: PersonFormProps
       <p lang={htmlLang(language)} className="mb-5 text-4xl font-bold text-cobalt" aria-hidden>{languageOf(language).hello}</p>
       <Form submit={person ? 'Save' : 'Add person'} busy="Saving..." onSubmit={submit}>
         <Field label="Name">
-          <input className="input" value={name} onChange={e => setName(e.target.value)} maxLength={100} required autoFocus />
+          <input className="input" value={name} onChange={e => setName(e.target.value)} maxLength={100} required data-autofocus />
         </Field>
         <Field label="They understand best">
           <select className="input" value={language} onChange={e => setLanguage(e.target.value)}>
@@ -45,7 +46,7 @@ export default function PersonForm({ person, onClose, onSaved }: PersonFormProps
             ))}
           </select>
         </Field>
-        <Field label="Their phone" hint="With country code">
+        <Field label="Their phone" hint={useSettings()?.calls === 'simulated' ? 'With country code. Not dialed for now: calls ring in your browser.' : 'With country code'}>
           <input className="input" type="tel" value={phone} onChange={e => setPhone(e.target.value)} placeholder="+1 212 555 1234" required />
         </Field>
         <Field label="Where they live" hint="Calls follow the clock there">

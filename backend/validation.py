@@ -5,7 +5,7 @@ from zoneinfo import ZoneInfo
 from bson import ObjectId
 from flask import request
 
-from messages import PHRASES
+from messages import PHRASES, valid_dose
 
 DAYS = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"]
 STATUSES = {"active", "paused", "done"}
@@ -98,6 +98,13 @@ def schedule(data: dict) -> list[dict]:
     if len(slots) > 84:
         raise ApiError("That is too many reminder times")
     return [{"day": DAYS[d], "time": t} for d, t in sorted(slots)]
+
+
+def dosage(data: dict) -> str:
+    value = text(data, "dosage", "Dose")
+    if not valid_dose(value):
+        raise ApiError("Enter a dose, like 500 mg or 1 tablet")
+    return value
 
 
 def status(data: dict) -> str:

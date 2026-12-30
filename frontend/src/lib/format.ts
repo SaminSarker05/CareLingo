@@ -39,6 +39,12 @@ export function scheduleText(schedule: ScheduleEntry[]): string {
   return [...byDays].map(([days, times]) => `${days} at ${times.join(' and ')}`).join('; ');
 }
 
+/** Minutes since midnight on the patient's clock. */
+export function minutesNow(timeZone: string): number {
+  const [h, m] = new Date().toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit', timeZone }).split(':');
+  return Number(h) * 60 + Number(m);
+}
+
 /** Two flat capsule colors per person, steady across visits. */
 const PAIRS = [
   { a: '#2b4fd8', b: '#ffd25e', on: '#ffffff' },
@@ -49,5 +55,6 @@ const PAIRS = [
 ];
 export function colorsOf(color: number): React.CSSProperties {
   const { a, b, on } = PAIRS[color % PAIRS.length];
-  return { '--a': a, '--b': b, '--on-a': on } as React.CSSProperties;
+  // Closed lids shade away from their letter color, which keeps the letter readable
+  return { '--a': a, '--b': b, '--on-a': on, '--shade': on === '#ffffff' ? 'black' : 'white' } as React.CSSProperties;
 }

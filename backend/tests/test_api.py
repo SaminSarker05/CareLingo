@@ -43,7 +43,7 @@ def test_person_validation(sam, bad):
 @pytest.mark.parametrize("bad", [
     {"schedule": []}, {"schedule": "x"}, {"schedule": [1]}, {"schedule": [{"day": "Funday", "time": "08:00"}]},
     {"schedule": [{"day": "Monday", "time": "25:00"}]}, {"schedule": [{"day": "Monday", "time": "8am"}]},
-    {"medication": ""}, {"dosage": None},
+    {"medication": ""}, {"dosage": None}, {"dosage": "0 tablets"}, {"dosage": "."},
 ])
 def test_medication_validation(sam, bad):
     person = sam.person()
@@ -69,32 +69,110 @@ def test_another_guardian_cannot_reach_anything(sam, eve):
     ]
     assert {r.status_code for r in codes} == {404}
     assert eve.post(f"/calls/{call}/answer").status_code == 409
-    assert eve.get("/calls/ringing").json is None and eve.get("/recipients").json == []
+    assert eve.post("/calls/next").json is None and eve.get("/recipients").json == []
 
 
-def test_scheduler_rings_once(sam, db):
-    person = sam.person()
-    sam.med(person)
+def test_scheduler_rings_once(sam, db, at):
+    sam.med(sam.person())
     backdate(db)
-    scheduler.check_and_call(MONDAY_8AM_NY - timedelta(seconds=1))
+    at(MONDAY_8AM_NY - timedelta(seconds=1))
+    scheduler.check_and_call()
     assert db.call_logs.count_documents({}) == 0
     for seconds in (0, 10, 20):
-        scheduler.check_and_call(MONDAY_8AM_NY + timedelta(seconds=seconds))
+        at(MONDAY_8AM_NY + timedelta(seconds=seconds))
+        scheduler.check_and_call()
     call = db.call_logs.find_one()
     assert db.call_logs.count_documents({}) == 1
-    assert (call["status"], call["date"], call["scheduled_time"]) == ("ringing", "2026-01-05", "08:00")
-    scheduler.check_and_call(MONDAY_8AM_NY + timedelta(seconds=91))
-    assert db.call_logs.find_one()["status"] == "missed" and db.call_logs.count_documents({}) == 1
+    assert (call["status"], call["date"], call["scheduled_time"]) == ("waiting", "2026-01-05", "08:00")
 
 
-def test_paused_does_not_ring_and_one_bad_record_does_not_block(sam, db):
+def test_unseen_call_is_missed_after_ten_minutes(sam, db, at):
+    sam.med(sam.person())
+    backdate(db)
+    at(MONDAY_8AM_NY)
+    scheduler.check_and_call()
+    for minutes, status in ((9, "waiting"), (11, "missed")):
+        at(MONDAY_8AM_NY + timedelta(minutes=minutes))
+        scheduler.check_and_call()
+        assert db.call_logs.find_one()["status"] == status
+    assert db.call_logs.count_documents({}) == 1
+
+
+def test_doses_due_together_each_get_their_full_ring(sam, db, at):
+    person = sam.person()
+    for name in ("One", "Two", "Three"):
+        sam.med(person, medication=name)
+    backdate(db)
+    at(MONDAY_8AM_NY)
+    scheduler.check_and_call()
+    heard = []
+    for turn in range(3):
+        at(MONDAY_8AM_NY + timedelta(minutes=2 * turn, seconds=5))  # each call takes two minutes
+        scheduler.check_and_call()
+        call = sam.post("/calls/next").json
+        assert sam.post("/calls/next").json["_id"] == call["_id"]  # still the same one ringing
+        assert sam.post(f"/calls/{call['_id']}/answer").status_code == 200
+        heard.append(call["medication"])
+    assert sorted(heard) == ["One", "Three", "Two"] and sam.post("/calls/next").json is None
+
+
+def test_ringing_call_is_missed_after_ninety_seconds(sam, db, at):
+    med = sam.med(sam.person()).json["_id"]
+    at(MONDAY_8AM_NY)
+    sam.post(f"/prescriptions/{med}/call")
+    call = sam.post("/calls/next").json
+    at(MONDAY_8AM_NY + timedelta(seconds=91))
+    assert sam.post("/calls/next").json is None
+    scheduler.check_and_call()
+    assert db.call_logs.find_one()["status"] == "missed"
+    assert sam.post(f"/calls/{call['_id']}/answer").status_code == 409
+
+
+def test_dose_is_called_again_if_the_server_died_while_placing_it(sam, db, at):
+    sam.med(sam.person())
+    backdate(db)
+    at(MONDAY_8AM_NY)
+    scheduler.check_and_call()
+    db.call_logs.update_one({}, {"$set": {"status": "placing"}})
+    at(MONDAY_8AM_NY + timedelta(seconds=40))
+    scheduler.check_and_call()
+    assert [c["status"] for c in db.call_logs.find()] == ["waiting"]
+
+
+def test_paused_does_not_ring_and_one_bad_record_does_not_block(sam, db, at):
     person = sam.person()
     sam.put(f"/prescriptions/{sam.med(person).json['_id']}", status="paused")
     db.prescriptions.insert_one({"status": "active", "recipient_id": ObjectId(person)})  # malformed
     sam.med(person, medication="Good")
-    db.prescriptions.update_many({"medication": {"$exists": True}}, {"$set": {"active_since": datetime(2020, 1, 1, tzinfo=UTC)}})
-    scheduler.check_and_call(MONDAY_8AM_NY)
+    backdate(db)
+    db.prescriptions.update_one({"medication": {"$exists": False}}, {"$unset": {"active_since": 1}})
+    at(MONDAY_8AM_NY)
+    scheduler.check_and_call()
     assert [c["medication"] for c in db.call_logs.find()] == ["Good"]
+
+
+@pytest.mark.parametrize("change", ["resume", "reschedule", "timezone"])
+def test_changes_never_ring_for_an_earlier_dose(sam, db, at, change):
+    at(MONDAY_8AM_NY - timedelta(days=30))
+    person = sam.person()
+    med = sam.med(person, schedule=[{"day": "Monday", "time": "09:00"}] if change == "reschedule" else
+                  [{"day": "Monday", "time": "08:00"}]).json["_id"]
+    if change == "resume":
+        sam.put(f"/prescriptions/{med}", status="paused")
+    if change == "timezone":
+        sam.put(f"/recipients/{person}", timezone="America/Los_Angeles")
+    at(MONDAY_8AM_NY + timedelta(minutes=5))  # 08:05 in New York
+    if change == "resume":
+        sam.put(f"/prescriptions/{med}", status="active")
+    if change == "reschedule":
+        sam.put(f"/prescriptions/{med}", schedule=[{"day": "Monday", "time": "08:00"}])
+    if change == "timezone":
+        sam.put(f"/recipients/{person}", timezone="America/New_York")
+    scheduler.check_and_call()
+    assert db.call_logs.count_documents({}) == 0
+    at(MONDAY_8AM_NY + timedelta(days=7))
+    scheduler.check_and_call()
+    assert db.call_logs.count_documents({}) == 1
 
 
 def test_call_now_answer_and_history(sam):
@@ -102,12 +180,12 @@ def test_call_now_answer_and_history(sam):
     med = sam.med(person).json["_id"]
     for _ in range(2):  # tests are exempt from the once-per-dose rule
         assert sam.post(f"/prescriptions/{med}/call").status_code == 201
-    ringing = sam.get("/calls/ringing").json
+    ringing = sam.post("/calls/next").json
     assert ringing["recipient"]["name"] == "Asha" and ringing["message"]["segments"][0]["lang"] == "hi-IN"
     assert ringing["timestamp"].endswith("+00:00")
     assert sam.post(f"/calls/{ringing['_id']}/answer").json["status"] == "answered"
     assert sam.post(f"/calls/{ringing['_id']}/answer").status_code == 409
-    second = sam.get("/calls/ringing").json
+    second = sam.post("/calls/next").json
     assert sam.post(f"/calls/{second['_id']}/decline").json["status"] == "missed"
     assert [c["status"] for c in sam.get(f"/calls/recipient/{person}").json] == ["missed", "answered"]
 
@@ -126,13 +204,24 @@ def test_editing_note_drops_stale_translation(sam):
     assert "पुराना" not in str(updated["message"]) and "<hi-IN:New.>" in str(updated["message"])
 
 
-def test_missing_translation_is_retried_at_call_time(sam, monkeypatch):
+def test_missing_translation_is_retried_without_undoing_an_edit(sam, db, monkeypatch):
     working = messages.translate
     monkeypatch.setattr(messages, "translate", lambda *a: None)
-    med = sam.med(sam.person(), instructions="Avoid grapefruit.").json
-    assert not med["message"]["complete"]
-    monkeypatch.setattr(messages, "translate", working)
-    assert sam.post(f"/prescriptions/{med['_id']}/call").json["message"]["complete"]
+    med = sam.med(sam.person(), instructions="Avoid grapefruit.").json["_id"]
+    scheduler.retry_translations()
+    assert not db.prescriptions.find_one()["message"]["complete"]
+
+    def edited_meanwhile(value, language):
+        monkeypatch.setattr(messages, "translate", working)
+        sam.put(f"/prescriptions/{med}", dosage="250 mg")
+        return "old"
+    monkeypatch.setattr(messages, "translate", edited_meanwhile)
+    scheduler.retry_translations()
+    assert "250 mg" in db.prescriptions.find_one()["message"]["english"]
+
+    db.prescriptions.update_one({}, {"$set": {"message.complete": False, "message.parts.instructions.source": "missing"}})
+    scheduler.retry_translations()
+    assert db.prescriptions.find_one()["message"]["complete"]
 
 
 def test_delete_cascades(sam, db):
@@ -153,3 +242,14 @@ def test_neighbours_get_different_colors(sam):
     for _ in range(3):
         sam.person()
     assert [p["color"] for p in sam.get("/recipients").json] == [0, 1, 2]
+
+
+def test_limits_and_deleted_account(sam, db, monkeypatch):
+    monkeypatch.setattr("config.MAX_PEOPLE", 1)
+    monkeypatch.setattr("config.MAX_MEDICATIONS", 1)
+    person = sam.person()
+    good = {"name": "B", "phone": "+12125550101", "language": "hi-IN", "timezone": "UTC"}
+    assert sam.post("/recipients", **good).status_code == 400
+    assert sam.med(person).status_code == 201 and sam.med(person).status_code == 400
+    db.guardians.delete_many({})
+    assert sam.get("/recipients").status_code == 401

@@ -1,4 +1,4 @@
-import type { Call, PersonFields, Prescription, Recipient, RingingCall, ScheduleEntry } from './types';
+import type { Call, PersonFields, Prescription, Recipient, RingingCall, ScheduleEntry, Settings } from './types';
 
 export const SESSION_EXPIRED = 'carelingo:session-expired';
 
@@ -25,9 +25,11 @@ async function apiFetch<T>(path: string, method = 'GET', body?: unknown): Promis
 
 export const errorText = (err: unknown) => (err instanceof Error ? err.message : 'Something went wrong');
 
+export const settingsApi = { get: () => apiFetch<Settings>('/settings') };
+
 type Session = { token: string; name: string };
 export const authApi = {
-  register: (body: { name: string; email: string; password: string; phone: string }) =>
+  register: (body: { name: string; email: string; password: string; phone: string; code: string }) =>
     apiFetch<Session>('/register', 'POST', body),
   login: (body: { email: string; password: string }) => apiFetch<Session>('/login', 'POST', body),
 };
@@ -59,6 +61,6 @@ export const prescriptionApi = {
 
 export const callApi = {
   history: (recipientId: string) => apiFetch<Call[]>(`/calls/recipient/${recipientId}`),
-  ringing: () => apiFetch<RingingCall | null>('/calls/ringing'),
+  next: () => apiFetch<RingingCall | null>('/calls/next', 'POST'),
   respond: (id: string, action: 'answer' | 'decline') => apiFetch<unknown>(`/calls/${id}/${action}`, 'POST'),
 };

@@ -3,14 +3,15 @@ import { Link, useNavigate } from 'react-router-dom';
 import { recipientApi } from '../api';
 import { ErrorNote } from '../components/Form';
 import PersonForm from '../components/PersonForm';
-import { WeekBox } from '../components/PillBox';
-import { colorsOf, whenOf } from '../lib/format';
+import { WeekBox, WeekKey } from '../components/PillBox';
+import { colorsOf, myTimeFor, whenOf } from '../lib/format';
 import { htmlLang, languageOf } from '../lib/phrases';
 import { useLive } from '../lib/useLive';
 import type { Recipient } from '../types';
 
 function nextLine(person: Recipient): string {
-  if (person.next_dose) return `${person.next_dose.medication}, ${whenOf(person.next_dose).replace(/^T/, 't')}`;
+  const next = person.next_dose;
+  if (next) return `${next.medication}, ${whenOf(next).replace(/^T/, 't')}${myTimeFor(next, person.timezone) ? ' their time' : ''}`;
   return person.prescriptions.length ? 'No calls coming up' : 'No medications yet';
 }
 
@@ -51,6 +52,8 @@ export default function People() {
           </li>
         ))}
       </ul>
+
+      {people && <WeekKey weeks={people.map(p => p.week)} />}
 
       {adding && <PersonForm onClose={() => setAdding(false)} onSaved={id => navigate(`/people/${id}`)} />}
     </main>
