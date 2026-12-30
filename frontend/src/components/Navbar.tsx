@@ -6,8 +6,8 @@ export default function Navbar() {
   const { auth, isAuthenticated, logout } = useAuth();
   return (
     <header className="flex items-center justify-between py-6">
-      <Link to="/" className="flex items-center gap-2 text-xl font-bold">
-        <Capsule />
+      <Link to="/" className="flex items-center gap-2.5 text-3xl font-bold">
+        <Capsule size={40} />
         CareLingo
       </Link>
       {isAuthenticated && (

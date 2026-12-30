@@ -69,18 +69,18 @@ dialog::backdrop { background: rgb(23 32 61 / 0.45); }
 }
 
 /* The pill box: seven lidded compartments in one tray */
-.tray { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 4px; padding: 5px; border-radius: 16px; background: var(--a); }
+.tray { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 5px; padding: 6px; border-radius: 20px; background: var(--a); }
 .lid {
   display: flex; flex-direction: column; align-items: center; justify-content: space-between;
-  height: 58px; padding: 6px 0 9px; border-radius: 11px; border: 0;
-  background: color-mix(in srgb, white 24%, var(--a)); color: var(--on-a); font-weight: 600; font-size: 0.875rem;
+  height: 76px; padding: 9px 0 13px; border-radius: 14px; border: 0;
+  background: color-mix(in srgb, white 24%, var(--a)); color: var(--on-a); font-weight: 600; font-size: 1.0625rem;
 }
 .lid[data-state="empty"] { background: color-mix(in srgb, white 12%, var(--a)); }
 .lid[data-state="upcoming"], .lid[data-state="on"] { background: white; color: var(--color-ink); }
 .lid[data-state="answered"], .lid[data-state="placed"] { background: var(--b); color: var(--color-ink); }
 .lid[data-state="missed"] { background: var(--color-ink); color: white; }
 .lid[data-today="true"] { box-shadow: 0 0 0 2.5px var(--color-ink); }
-button.lid { height: 66px; }
+button.lid { height: 78px; font-size: 0.9375rem; }
 button.lid:hover { box-shadow: 0 0 0 2px var(--color-ink); }
 
 .ringing { animation: ring 1.4s ease-in-out infinite; }

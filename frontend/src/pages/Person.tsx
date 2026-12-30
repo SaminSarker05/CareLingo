@@ -131,7 +131,7 @@ export default function Person() {
     <main style={colorsOf(person.color)} className="pt-2 pb-20">
       {back}
       {error && <ErrorNote>{error}</ErrorNote>}
-      <div className="mt-4 grid items-end gap-6 md:grid-cols-[1fr_24rem]">
+      <div className="mt-4 grid items-end gap-6 md:grid-cols-[1fr_29rem]">
         <div className="min-w-0">
           <p lang={htmlLang(person.language)} className="text-2xl text-soft">{language.hello}</p>
           <h1 className="text-5xl leading-tight font-extrabold break-words">{person.name}</h1>

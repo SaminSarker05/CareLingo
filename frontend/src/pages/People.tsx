@@ -40,7 +40,7 @@ export default function People() {
       <ul className="divide-y-[1.5px] divide-line border-line">
         {people?.map(person => (
           <li key={person._id} style={colorsOf(person.color)}>
-            <Link to={`/people/${person._id}`} className="group grid items-center gap-5 rounded-2xl py-7 md:grid-cols-[1fr_21rem]">
+            <Link to={`/people/${person._id}`} className="group grid items-center gap-5 rounded-2xl py-7 md:grid-cols-[1fr_27rem]">
               <div className="min-w-0">
                 <p lang={htmlLang(person.language)} className="text-lg text-soft">{languageOf(person.language).hello}</p>
                 <h2 className="text-3xl font-bold break-words decoration-[var(--a)] decoration-4 underline-offset-4 group-hover:underline">{person.name}</h2>

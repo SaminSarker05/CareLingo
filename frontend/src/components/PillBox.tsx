@@ -15,7 +15,7 @@ function Pill() {
   return (
     <span
       aria-hidden
-      className="h-2.5 w-5 rounded-full"
+      className="h-3 w-6 rounded-full"
       style={{ background: 'linear-gradient(90deg, var(--a) 50%, var(--b) 50%)' }}
     />
   );
