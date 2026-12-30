@@ -1,137 +1,61 @@
 # CareLingo
 
-Automated medication reminders delivered by voice call — in the patient's native language.
+Medicine reminders, spoken in the patient's own language. A family member sets the schedule; CareLingo calls at the right time and says what to take.
 
-## Problem
+Works in 13 languages: English, Hindi, Mandarin, Cantonese, Arabic, Tamil, Vietnamese, Spanish, French, German, Brazilian Portuguese, Korean and Japanese.
 
-Millions of elderly and immigrant patients miss doses because reminders come in a language they don't speak well. CareLingo lets family members ("guardians") schedule medication reminders that are automatically translated and delivered as voice calls in the patient's preferred language.
+## Run it locally
 
-## Features
+You need Node.js 20+, Python 3.11+ and MongoDB (`brew tap mongodb/brew && brew install mongodb-community`; no need to start it).
 
-- **Guardian-powered** — register, add loved ones as recipients, manage their prescriptions
-- **Voice call reminders** — Twilio places automated calls at the scheduled day and time
-- **13+ languages** — messages are translated via Google Translate (Hindi, Mandarin, Arabic, Spanish, Vietnamese, and more)
-- **Custom weekly schedules** — set any combination of days and times per medication
-- **Call history** — per-recipient log of every call attempt and its outcome
-- **JWT auth** — stateless token-based authentication; no server-side sessions
+```bash
+npm run setup   # once: installs packages, creates backend/.env
+npm run dev     # starts the database, backend and website
+```
 
-## Tech Stack
+Open http://localhost:5173. For sample data, run `npm run seed` in a second terminal and log in as `demo@carelingo.test` / `carelingo-demo`.
 
-| Layer | Technology |
+Calls are **simulated** by default: they ring in the browser and are spoken by your computer's voices. Keep CareLingo open in a tab, or the call is logged as missed after 90 seconds.
+
+| Command | What it does |
 |---|---|
-| Backend API | Python · Flask · PyJWT |
-| Database | MongoDB Atlas (pymongo) |
-| Voice Calls | Twilio Voice API |
-| Translation | Google Translate (deep-translator) |
-| Background Jobs | APScheduler |
-| Frontend | React 19 · TypeScript · Tailwind CSS v4 |
+| `npm test` | Backend tests (needs the database: `npm run dev` or `npm run db`) |
+| `npm run check` | Lints and builds the frontend |
 
-## Project Structure
+## How it works
 
-```
-DevFest2025/
-├── backend/
-│   ├── app.py              # Flask app, /register and /login routes
-│   ├── auth.py             # JWT creation + require_auth decorator
-│   ├── db.py               # MongoDB singleton connection
-│   ├── scheduler.py        # APScheduler job: checks & places calls every minute
-│   ├── routes/
-│   │   ├── guardians.py    # GET/PUT /guardians/me
-│   │   ├── recipients.py   # CRUD /recipients
-│   │   ├── prescriptions.py# CRUD /prescriptions
-│   │   └── call_logs.py    # GET /call-logs/recipient/:id
-│   └── requirements.txt
-└── frontend/
-    └── src/
-        ├── App.tsx             # Routing + AuthProvider wrapper
-        ├── HomePage.tsx        # Landing page with login/signup modals
-        ├── Dashboard.tsx       # Guardian's recipient list
-        ├── RecipientPage.tsx   # Prescriptions + call history for one recipient
-        ├── SignUpForm.tsx       # Sign-up modal
-        ├── AddPrescription.tsx # Add prescription modal
-        ├── api.ts              # All fetch calls typed with generics
-        ├── types.ts            # Shared TypeScript interfaces + constants
-        └── context/
-            └── AuthContext.tsx # Token storage + login/logout state
-```
+- **Timing.** Schedules are weekly, in the patient's timezone. The scheduler checks every 10 seconds, never rings early, and still rings up to 10 minutes late if the server was down. A unique database index stops a dose from ringing twice.
+- **Words.** The reminder sentence, common doses ("2 tablets") and common notes ("with food") are built in, in `shared/phrases.json`. Any other dose or note text goes to Google Translate through an unofficial free library that is often unavailable. If it fails, the guardian sees a warning and can type the translation. Until then, that part is spoken in English.
+- **Privacy.** Only that custom dose or note text is sent to Google, never names, phone numbers or medication names.
 
-## Setup
+> The built-in translations have not been reviewed by fluent speakers. Have that done before real patients rely on them.
 
-### Prerequisites
+## Real phone calls
 
-- Python 3.11+
-- Node.js 18+
-- MongoDB Atlas account (free tier works)
-- Twilio account with a voice-capable number
-
-### Backend
-
-```bash
-cd backend
-python -m venv venv
-source venv/bin/activate      # Windows: venv\Scripts\activate
-pip install -r requirements.txt
-```
-
-Copy `.env.example` to `.env` and fill in your credentials:
+Twilio is paid after its trial credit, and trial accounts can only call numbers you've verified. In `backend/.env`:
 
 ```
-DB_PASSWORD=your_mongodb_password
-TWILIO_ACCOUNT_SID=ACxxxxxxxxxxxxxxxx
-TWILIO_AUTH_TOKEN=your_auth_token
-TWILIO_PHONE_NUMBER=+1XXXXXXXXXX
-SECRET_KEY=a-long-random-string
+CALL_PROVIDER=twilio
+TWILIO_ACCOUNT_SID=...
+TWILIO_AUTH_TOKEN=...
+TWILIO_PHONE_NUMBER=+1...
 ```
 
-Start the server (scheduler starts automatically):
+Restart `npm run dev`. Calls are logged as "placed", because finding out whether someone answered needs a public web address for Twilio to report to.
 
-```bash
-python app.py
-```
-
-### Frontend
-
-```bash
-cd frontend
-npm install
-npm run dev
-```
-
-Open [http://localhost:5173](http://localhost:5173).
-
-## User Flow
-
-1. Sign up as a guardian → lands on the dashboard
-2. **Add a recipient** — name, phone number (E.164 format), preferred language, timezone
-3. Click a recipient card → **add prescriptions** with medication name, dosage, and a weekly schedule
-4. The background scheduler checks every minute: when a prescription's scheduled time matches, a translated voice call is placed to the recipient
-5. View **call history** per recipient — timestamps, which dose triggered the call, and whether it succeeded
-
-## Supported Languages
-
-English · Hindi · Mandarin · Cantonese · Arabic · Tamil · Vietnamese · Spanish · French · German · Portuguese (Brazil) · Korean · Japanese
-
-## API Reference
+## Layout
 
 ```
-POST /register          { name, email, password, phone }   → { token, name }
-POST /login             { email, password }                → { token, name }
-
-GET  /guardians/me                                         → guardian profile
-PUT  /guardians/me      { name?, phone? }
-
-GET  /recipients                                           → [recipient, ...]
-POST /recipients        { name, phone, language, timezone }
-GET  /recipients/:id
-PUT  /recipients/:id    { name?, phone?, language?, timezone? }
-DELETE /recipients/:id
-
-GET  /prescriptions/recipient/:id                          → [prescription, ...]
-POST /prescriptions     { recipient_id, medication, dosage, instructions, schedule }
-PUT  /prescriptions/:id { medication?, dosage?, instructions?, schedule?, status? }
-DELETE /prescriptions/:id
-
-GET  /call-logs/recipient/:id                              → [call_log, ...]
+shared/phrases.json     reminder text in every language
+backend/                Flask API and scheduler
+  schedule.py             when doses are due (pure logic)
+  messages.py             what the patient hears
+  scheduler.py            rings due doses
+  calls/                  simulated and Twilio providers
+  routes/                 API endpoints, all under /api
+frontend/src/           React website
+  pages/  components/  lib/
+schema.txt              database collections
 ```
 
-All routes except `/register` and `/login` require `Authorization: Bearer <token>`.
+Built by Samin Sarker, Tahmid and Raza Chowdhury, starting at DevFest 2025.

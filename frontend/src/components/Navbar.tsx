@@ -1,34 +1,21 @@
-import { Link, useNavigate } from 'react-router-dom';
+import { Link } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
+import Capsule from './Capsule';
 
 export default function Navbar() {
   const { auth, isAuthenticated, logout } = useAuth();
-  const navigate = useNavigate();
-
-  const handleLogout = () => {
-    logout();
-    navigate('/');
-  };
-
   return (
-    <nav className="flex justify-between items-center bg-black text-white px-6 py-4">
-      <Link
-        to={isAuthenticated ? '/dashboard' : '/'}
-        className="text-xl font-bold tracking-tight hover:opacity-80 transition-opacity"
-      >
+    <header className="flex items-center justify-between py-6">
+      <Link to="/" className="flex items-center gap-2 text-xl font-bold">
+        <Capsule />
         CareLingo
       </Link>
       {isAuthenticated && (
-        <div className="flex items-center gap-4">
-          <span className="text-sm text-gray-400">Welcome, {auth.name}</span>
-          <button
-            onClick={handleLogout}
-            className="bg-white text-black text-sm font-medium px-4 py-1.5 rounded hover:bg-gray-200 transition-colors"
-          >
-            Log Out
-          </button>
+        <div className="flex items-center gap-4 text-soft">
+          <span className="hidden sm:inline">{auth.name}</span>
+          <button onClick={logout} className="link py-2">Log out</button>
         </div>
       )}
-    </nav>
+    </header>
   );
 }

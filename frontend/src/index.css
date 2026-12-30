@@ -1,13 +1,91 @@
 @import "tailwindcss";
+@import "@fontsource-variable/gabarito";
 
-:root {
-  font-family: Inter, system-ui, Avenir, Helvetica, Arial, sans-serif;
+@theme {
+  --font-sans: "Gabarito Variable", "Kohinoor Devanagari", "PingFang SC", "PingFang HK", "Hiragino Sans",
+    "Apple SD Gothic Neo", "Tamil Sangam MN", "Geeza Pro", system-ui, sans-serif;
+  --color-paper: #f3f6fa;
+  --color-ink: #17203d;
+  --color-soft: #566080;
+  --color-line: #d5dce8;
+  --color-cobalt: #2b4fd8;
+  --color-alert: #c2331d;
+  --color-good: #15714b;
+  --color-butter: #ffd25e;
 }
 
 body {
   margin: 0;
   min-width: 320px;
   min-height: 100vh;
-  background-color: #ffffff;
-  color: #111827;
+  background: var(--color-paper);
+  color: var(--color-ink);
+  font-size: 1.0625rem;
 }
+
+button, select, summary { cursor: pointer; }
+button:disabled { cursor: default; }
+:focus-visible { outline: 3px solid var(--color-cobalt); outline-offset: 2px; }
+
+dialog { color: inherit; margin: auto; }
+dialog::backdrop { background: rgb(23 32 61 / 0.45); }
+
+@utility btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.5rem;
+  min-height: 2.75rem;
+  padding: 0 1.25rem;
+  border-radius: 999px;
+  font-weight: 600;
+  &:disabled { opacity: 0.5; }
+}
+@utility btn-main {
+  background: var(--color-ink);
+  color: white;
+  &:hover:not(:disabled) { background: var(--color-cobalt); }
+}
+@utility btn-quiet {
+  border: 1.5px solid var(--color-line);
+  background: white;
+  &:hover:not(:disabled) { border-color: var(--color-ink); }
+}
+@utility link {
+  text-decoration: underline;
+  text-decoration-color: var(--color-line);
+  text-decoration-thickness: 2px;
+  text-underline-offset: 4px;
+  &:hover { text-decoration-color: currentColor; }
+}
+@utility input {
+  width: 100%;
+  min-height: 2.75rem;
+  padding: 0.5rem 0.875rem;
+  border: 1.5px solid var(--color-line);
+  border-radius: 0.75rem;
+  background: white;
+  &:hover { border-color: var(--color-soft); }
+}
+
+/* The pill box: seven lidded compartments in one tray */
+.tray { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 4px; padding: 5px; border-radius: 16px; background: var(--a); }
+.lid {
+  display: flex; flex-direction: column; align-items: center; justify-content: space-between;
+  height: 58px; padding: 6px 0 9px; border-radius: 11px; border: 0;
+  background: color-mix(in srgb, white 24%, var(--a)); color: var(--on-a); font-weight: 600; font-size: 0.875rem;
+}
+.lid[data-state="empty"] { background: color-mix(in srgb, white 12%, var(--a)); }
+.lid[data-state="upcoming"], .lid[data-state="on"] { background: white; color: var(--color-ink); }
+.lid[data-state="answered"], .lid[data-state="placed"] { background: var(--b); color: var(--color-ink); }
+.lid[data-state="missed"] { background: var(--color-ink); color: white; }
+.lid[data-today="true"] { box-shadow: 0 0 0 2.5px var(--color-ink); }
+button.lid { height: 66px; }
+button.lid:hover { box-shadow: 0 0 0 2px var(--color-ink); }
+
+.ringing { animation: ring 1.4s ease-in-out infinite; }
+@keyframes ring { 0%, 60%, 100% { transform: rotate(-45deg); } 10%, 30%, 50% { transform: rotate(-53deg); } 20%, 40% { transform: rotate(-37deg); } }
+@media (prefers-reduced-motion: reduce) { .ringing { animation: none; } }
+
+/* Gabarito has no Vietnamese accents; one face throughout beats a mix of two */
+:lang(vi) { font-family: system-ui, sans-serif; }

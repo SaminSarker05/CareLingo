@@ -16,7 +16,7 @@ PEOPLE = [
     ("Chen Wei", "+12125550102", "cmn-CN", "America/Los_Angeles", [
         ("Amlodipine", "1 tablet", "Take it with a full glass of water.", DAYS, ["09:00"])]),
     ("Lucía Romero", "+12125550103", "es-ES", "America/Bogota", [
-        ("Latanoprost", "2 drops", "Take it before going to bed.", ["Monday", "Wednesday", "Friday"], ["21:30"])]),
+        ("Atorvastatin", "1 tablet", "Take it before going to bed.", ["Monday", "Wednesday", "Friday"], ["21:30"])]),
 ]
 
 
@@ -35,9 +35,9 @@ def main() -> None:
     guardian = db.guardians.insert_one({
         "name": "Demo", "email": EMAIL, "phone": "+12125550100", "password_hash": generate_password_hash(PASSWORD),
     }).inserted_id
-    for name, phone, language, tz, meds in PEOPLE:
+    for color, (name, phone, language, tz, meds) in enumerate(PEOPLE):
         rid = db.recipients.insert_one(
-            {"guardian_id": guardian, "name": name, "phone": phone, "language": language, "timezone": tz}).inserted_id
+            {"guardian_id": guardian, "name": name, "phone": phone, "language": language, "timezone": tz, "color": color}).inserted_id
         for med, dose, note, days, times in meds:
             doc = {
                 "recipient_id": rid, "medication": med, "dosage": dose, "instructions": note,

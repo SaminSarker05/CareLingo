@@ -19,6 +19,12 @@ def owned_recipient(recipient_id) -> dict:
     return recipient
 
 
+def next_color() -> int:
+    """One past the newest person's color, so neighbours in the list never match."""
+    newest = get_db().recipients.find_one({"guardian_id": g.guardian_id}, sort=[("_id", -1)])
+    return newest["color"] + 1 if newest else 0
+
+
 def _with_summary(recipient: dict) -> dict:
     db, now = get_db(), datetime.now(timezone.utc)
     prescriptions = list(db.prescriptions.find({"recipient_id": recipient["_id"]}))
@@ -53,6 +59,7 @@ def create_recipient():
         "phone": v.phone(data),
         "language": v.language(data),
         "timezone": v.timezone(data),
+        "color": next_color(),
     }
     return jsonify(_id=str(get_db().recipients.insert_one(doc).inserted_id)), 201
 

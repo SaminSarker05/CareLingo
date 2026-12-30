@@ -35,7 +35,7 @@ def ringing():
     recipient = db.recipients.find_one({"_id": call["recipient_id"]})
     if not recipient:
         return jsonify(None)
-    return jsonify(to_json({**call, "recipient": {k: recipient[k] for k in ("_id", "name", "phone", "language")}}))
+    return jsonify(to_json({**call, "recipient": {k: recipient[k] for k in ("_id", "name", "phone", "language", "color")}}))
 
 
 @call_log_blueprint.post("/<call_id>/<action>")

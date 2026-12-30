@@ -1,73 +1,30 @@
-##############################################################
-#                    CARELINGO SCHEMA                        #
-##############################################################
+CARELINGO DATABASE (MongoDB). Indexes are created at startup by backend/db.py.
 
-GUARDIANS — users who manage medication reminders on behalf of others
-──────────────────────────────────────────────────────────────────────
-_id           ObjectId    Primary key (auto-generated)
-name          string      Guardian's full name
-email         string      Unique; used for login (lowercased on write)
-password_hash string      bcrypt hash via werkzeug
-phone         string      E.164 format (e.g. +12125551234)
-recipients    [ObjectId]  Refs → recipients._id
-──────────────────────────────────────────────────────────────────────
+guardians       people who manage reminders
+  name, email (unique, lowercase), phone (E.164), password_hash (scrypt)
 
-RECIPIENTS — patients who receive reminder calls
-──────────────────────────────────────────────────────────────────────
-_id           ObjectId    Primary key
-guardian_id   ObjectId    Ref → guardians._id
-name          string      Patient's full name
-phone         string      E.164 format — Twilio dials this number
-language      string      Twilio language code (e.g. "hi-IN", "cmn-CN")
-timezone      string      IANA timezone (e.g. "Asia/Kolkata")
-prescriptions [ObjectId]  Refs → prescriptions._id
-call_logs     [ObjectId]  Refs → call_logs._id
-──────────────────────────────────────────────────────────────────────
+recipients      people who get the calls
+  guardian_id   -> guardians
+  name, phone (E.164)
+  language      Twilio code, a key of shared/phrases.json
+  timezone      IANA name, e.g. Asia/Kolkata
+  color         number that picks their capsule colors
 
-PRESCRIPTIONS — medication schedules attached to a recipient
-──────────────────────────────────────────────────────────────────────
-_id           ObjectId    Primary key
-recipient_id  ObjectId    Ref → recipients._id
-medication    string      Name of the medication
-dosage        string      Dosage details (e.g. "500mg twice daily")
-instructions  string      Optional intake notes (e.g. "take with food")
-schedule      [object]    Weekly reminder schedule:
-                            { day: "Monday", time: "08:30" }
-                            day must be a full English day name
-                            time is 24-hour HH:MM (UTC)
-status        string      "active" | "paused" | "done"
-──────────────────────────────────────────────────────────────────────
+prescriptions
+  recipient_id  -> recipients
+  medication, dosage, instructions
+  dosage_translated, instructions_translated    typed by the guardian, optional
+  schedule      [{ day: "Monday", time: "08:30" }]   24-hour, in the recipient's timezone
+  status        active | paused | done
+  active_since  doses due before this moment never ring
+  message       { english, segments: [{ lang, text }], missing: [], complete }
 
-CALL_LOGS — immutable record of every automated call attempt
-──────────────────────────────────────────────────────────────────────
-_id             ObjectId  Primary key
-recipient_id    ObjectId  Ref → recipients._id
-prescription_id ObjectId  Ref → prescriptions._id
-timestamp       datetime  UTC time the call was placed
-status          string    "success" | "failed"
-call_sid        string    Twilio call SID (null on failure)
-day             string    Day name the call ran on
-scheduled_time  string    HH:MM the prescription was due
-date            string    YYYY-MM-DD — used to prevent duplicate calls
-──────────────────────────────────────────────────────────────────────
-
-INDEXES (create in MongoDB Atlas for production performance)
-──────────────────────────────────────────────────────────────────────
-guardians:      { email: 1 }           unique: true
-recipients:     { guardian_id: 1 }
-prescriptions:  { recipient_id: 1 }
-prescriptions:  { status: 1 }
-call_logs:      { recipient_id: 1, timestamp: -1 }
-call_logs:      { prescription_id: 1, date: 1, scheduled_time: 1 }
-──────────────────────────────────────────────────────────────────────
-
-SUPPORTED LANGUAGE CODES
-──────────────────────────────────────────────────────────────────────
-en-US  English (US)          ko-KR  Korean
-hi-IN  Hindi                 ja-JP  Japanese
-cmn-CN Mandarin Chinese      es-ES  Spanish
-yue-HK Cantonese             fr-FR  French
-arb    Arabic                de-DE  German
-ta-IN  Tamil                 pt-BR  Portuguese (Brazil)
-vi-VN  Vietnamese
-──────────────────────────────────────────────────────────────────────
+call_logs
+  guardian_id, recipient_id, prescription_id
+  kind          scheduled | test
+  timestamp     UTC
+  date, scheduled_time    the dose, in the recipient's timezone
+  medication, message     copied, so history survives edits
+  status        preparing | ringing | answered | missed | placed | failed
+  call_sid      Twilio only
+  Unique on (prescription_id, date, scheduled_time) for scheduled calls.

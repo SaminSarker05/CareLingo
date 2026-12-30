@@ -1,4 +1,4 @@
-import { type ReactNode } from 'react';
+import { useEffect, useRef, type ReactNode } from 'react';
 
 interface ModalProps {
   title: string;
@@ -6,21 +6,26 @@ interface ModalProps {
   children: ReactNode;
 }
 
+/** Native dialog: the browser handles focus, Escape and blocking the page behind. */
 export default function Modal({ title, onClose, children }: ModalProps) {
+  const ref = useRef<HTMLDialogElement>(null);
+  useEffect(() => {
+    const dialog = ref.current!;
+    if (!dialog.open) dialog.showModal();
+    return () => dialog.close();
+  }, []);
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60">
-      <div className="bg-white rounded-lg shadow-xl w-full max-w-md mx-4 max-h-[90vh] overflow-y-auto">
-        <div className="flex items-center justify-between px-5 py-4 border-b border-gray-100">
-          <h2 className="text-base font-semibold text-gray-900">{title}</h2>
-          <button
-            onClick={onClose}
-            className="text-gray-400 hover:text-gray-700 text-2xl leading-none transition-colors"
-          >
-            &times;
-          </button>
-        </div>
-        <div className="px-5 py-4">{children}</div>
+    <dialog
+      ref={ref}
+      aria-label={title}
+      onCancel={e => { e.preventDefault(); onClose(); }}
+      className="max-h-[92dvh] w-[min(30rem,calc(100vw-1.5rem))] overflow-y-auto rounded-3xl bg-paper p-6 sm:p-7"
+    >
+      <div className="mb-5 flex items-start justify-between gap-4">
+        <h2 className="text-2xl font-bold">{title}</h2>
+        <button type="button" onClick={onClose} className="link -mr-1 px-1 py-1 text-soft">Close</button>
       </div>
-    </div>
+      {children}
+    </dialog>
   );
 }

@@ -147,3 +147,9 @@ def test_bad_ids_and_bodies(sam):
     assert sam.get("/recipients/nope").status_code == 400
     assert sam.http.post("/api/recipients", data="junk", headers=sam.headers).status_code == 400
     assert sam.get("/nothing").status_code == 404
+
+
+def test_neighbours_get_different_colors(sam):
+    for _ in range(3):
+        sam.person()
+    assert [p["color"] for p in sam.get("/recipients").json] == [0, 1, 2]

@@ -1,89 +1,64 @@
-import type { Guardian, Recipient, Prescription, CallLog } from './types';
+import type { Call, PersonFields, Prescription, Recipient, RingingCall, ScheduleEntry } from './types';
 
-const BASE_URL = 'http://localhost:5000';
+export const SESSION_EXPIRED = 'carelingo:session-expired';
 
-function getToken(): string | null {
-  return localStorage.getItem('token');
-}
+async function apiFetch<T>(path: string, method = 'GET', body?: unknown): Promise<T> {
+  const token = localStorage.getItem('token');
+  const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+  if (token) headers.Authorization = `Bearer ${token}`;
 
-async function apiFetch<T>(path: string, options: RequestInit = {}): Promise<T> {
-  const token = getToken();
-  const headers: Record<string, string> = {
-    'Content-Type': 'application/json',
-    ...(options.headers as Record<string, string> ?? {}),
-  };
-  if (token) headers['Authorization'] = `Bearer ${token}`;
-
-  const res = await fetch(`${BASE_URL}${path}`, { ...options, headers });
-  const data = await res.json();
-  if (!res.ok) throw new Error(data.message ?? 'Request failed');
+  const offline = "Can't reach the CareLingo server. Check that it's running, then try again.";
+  let res: Response;
+  let data;
+  try {
+    res = await fetch(`/api${path}`, { method, headers, body: body === undefined ? undefined : JSON.stringify(body) });
+    data = await res.json();
+  } catch {
+    throw new Error(offline);
+  }
+  if (!res.ok) {
+    if (res.status === 401 && token) window.dispatchEvent(new Event(SESSION_EXPIRED));
+    throw new Error(data?.message ?? offline);
+  }
   return data as T;
 }
 
+export const errorText = (err: unknown) => (err instanceof Error ? err.message : 'Something went wrong');
+
+type Session = { token: string; name: string };
 export const authApi = {
   register: (body: { name: string; email: string; password: string; phone: string }) =>
-    apiFetch<{ token: string; name: string }>('/register', {
-      method: 'POST',
-      body: JSON.stringify(body),
-    }),
-  login: (body: { email: string; password: string }) =>
-    apiFetch<{ token: string; name: string }>('/login', {
-      method: 'POST',
-      body: JSON.stringify(body),
-    }),
-};
-
-export const guardianApi = {
-  getProfile: () => apiFetch<Guardian>('/guardians/me'),
+    apiFetch<Session>('/register', 'POST', body),
+  login: (body: { email: string; password: string }) => apiFetch<Session>('/login', 'POST', body),
 };
 
 export const recipientApi = {
   list: () => apiFetch<Recipient[]>('/recipients'),
   get: (id: string) => apiFetch<Recipient>(`/recipients/${id}`),
-  create: (body: { name: string; phone: string; language: string; timezone: string }) =>
-    apiFetch<{ _id: string; message: string }>('/recipients', {
-      method: 'POST',
-      body: JSON.stringify(body),
-    }),
-  update: (
-    id: string,
-    body: Partial<{ name: string; phone: string; language: string; timezone: string }>,
-  ) =>
-    apiFetch<{ message: string }>(`/recipients/${id}`, {
-      method: 'PUT',
-      body: JSON.stringify(body),
-    }),
-  delete: (id: string) =>
-    apiFetch<{ message: string }>(`/recipients/${id}`, { method: 'DELETE' }),
+  create: (body: PersonFields) => apiFetch<{ _id: string }>('/recipients', 'POST', body),
+  update: (id: string, body: Partial<PersonFields>) => apiFetch<unknown>(`/recipients/${id}`, 'PUT', body),
+  delete: (id: string) => apiFetch<unknown>(`/recipients/${id}`, 'DELETE'),
 };
 
+export interface MedicationFields {
+  medication: string;
+  dosage: string;
+  instructions: string;
+  schedule: ScheduleEntry[];
+}
 export const prescriptionApi = {
-  listForRecipient: (recipientId: string) =>
-    apiFetch<Prescription[]>(`/prescriptions/recipient/${recipientId}`),
-  create: (body: {
-    recipient_id: string;
-    medication: string;
-    dosage: string;
-    instructions: string;
-    schedule: { day: string; time: string }[];
-  }) =>
-    apiFetch<{ _id: string; message: string }>('/prescriptions', {
-      method: 'POST',
-      body: JSON.stringify(body),
-    }),
+  create: (recipient_id: string, body: MedicationFields) =>
+    apiFetch<Prescription>('/prescriptions', 'POST', { recipient_id, ...body }),
   update: (
     id: string,
-    body: Partial<Pick<Prescription, 'medication' | 'dosage' | 'instructions' | 'schedule' | 'status'>>,
-  ) =>
-    apiFetch<{ message: string }>(`/prescriptions/${id}`, {
-      method: 'PUT',
-      body: JSON.stringify(body),
-    }),
-  delete: (id: string) =>
-    apiFetch<{ message: string }>(`/prescriptions/${id}`, { method: 'DELETE' }),
+    body: Partial<MedicationFields & Pick<Prescription, 'status' | 'dosage_translated' | 'instructions_translated'>>,
+  ) => apiFetch<Prescription>(`/prescriptions/${id}`, 'PUT', body),
+  delete: (id: string) => apiFetch<unknown>(`/prescriptions/${id}`, 'DELETE'),
+  callNow: (id: string) => apiFetch<Call>(`/prescriptions/${id}/call`, 'POST'),
 };
 
-export const callLogApi = {
-  listForRecipient: (recipientId: string) =>
-    apiFetch<CallLog[]>(`/call-logs/recipient/${recipientId}`),
+export const callApi = {
+  history: (recipientId: string) => apiFetch<Call[]>(`/calls/recipient/${recipientId}`),
+  ringing: () => apiFetch<RingingCall | null>('/calls/ringing'),
+  respond: (id: string, action: 'answer' | 'decline') => apiFetch<unknown>(`/calls/${id}/${action}`, 'POST'),
 };
