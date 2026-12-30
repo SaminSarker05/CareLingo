@@ -16,6 +16,8 @@ from db import ensure_indexes, get_db
 log = logging.getLogger(__name__)
 
 started = False
+waiting_for = "startup"  # why it hasn't started yet, shown by /api/health
+loaded_at = clock.now()
 last_check: datetime | None = None  # when check_and_call last finished, even with errors
 
 
@@ -41,9 +43,9 @@ def call_recipient(recipient: dict, prescription: dict, kind: str, date: str, hh
     except DuplicateKeyError:
         return None
     # Providers report failure instead of raising, so a claim is never left behind by one
-    status, sid = get_provider().place(recipient["phone"], entry["message"]["segments"])
-    entry.update(status=status, call_sid=sid)
-    calls.update_one({"_id": entry["_id"]}, {"$set": {"status": status, "call_sid": sid}})
+    status, sid, error = get_provider().place(recipient["phone"], entry["message"]["segments"])
+    entry.update(status=status, call_sid=sid, error=error)
+    calls.update_one({"_id": entry["_id"]}, {"$set": {"status": status, "call_sid": sid, "error": error}})
     return entry
 
 
@@ -107,6 +109,12 @@ def is_healthy() -> bool:
     return started and not is_stuck()
 
 
+def describe() -> dict:
+    """Safe to show publicly: error names and codes only."""
+    state = "running" if is_healthy() else "stuck" if started else f"waiting: {waiting_for}"
+    return {"scheduler": state, "up_seconds": int((clock.now() - loaded_at).total_seconds())}
+
+
 def start_scheduler() -> None:
     global started, last_check
     scheduler = BackgroundScheduler(timezone="UTC")
@@ -122,12 +130,19 @@ def start_scheduler() -> None:
 def start_when_database_is_ready() -> None:
     """The unique index must exist before any call is placed, so wait for the database, however long it takes."""
     def run():
+        global waiting_for
         while True:
             try:
                 ensure_indexes()
                 break
             except Exception as exc:
-                log.warning("Waiting for the database: %s", type(exc).__name__)
+                waiting_for = f"database, {type(exc).__name__} {getattr(exc, 'code', None) or ''}".strip()
+                log.warning("Waiting for the %s", waiting_for)
                 time.sleep(10)
-        start_scheduler()
+        waiting_for = "scheduler"
+        try:
+            start_scheduler()
+        except Exception as exc:
+            waiting_for = f"scheduler, {type(exc).__name__}"
+            log.exception("The scheduler could not start")
     threading.Thread(target=run, name="startup", daemon=True).start()

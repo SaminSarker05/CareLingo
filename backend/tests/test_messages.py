@@ -112,6 +112,18 @@ def test_twilio_success_and_failure(monkeypatch):
         def __init__(self, *a, http_client): self.calls = self; assert http_client.timeout == 10
         def create(self, **k): self.sid = "CA1"; return self
     monkeypatch.setattr(twilio_provider, "Client", Fake)
-    assert twilio_provider.place("+1", []) == ("placed", "CA1")
+    assert twilio_provider.place("+1", []) == ("placed", "CA1", None)
     monkeypatch.setattr(Fake, "create", lambda self, **k: 1 / 0)
-    assert twilio_provider.place("+1", []) == ("failed", None)
+    assert twilio_provider.place("+1", []) == ("failed", None, "Couldn't reach Twilio")
+
+
+def test_twilio_refusal_says_why_without_logging_the_number(sam, monkeypatch, caplog):
+    def refuse(self, **k):
+        raise twilio_provider.TwilioRestException(400, "/Calls", msg="The number +12125550101 is unverified", code=21219)
+    monkeypatch.setattr("twilio.rest.api.v2010.account.call.CallList.create", refuse)
+    monkeypatch.setattr(twilio_provider.config, "TWILIO_ACCOUNT_SID", "AC1")
+    monkeypatch.setattr(twilio_provider.config, "TWILIO_AUTH_TOKEN", "x")
+    monkeypatch.setattr("scheduler.get_provider", lambda: twilio_provider)
+    response = sam.post(f"/prescriptions/{sam.med(sam.person()).json['_id']}/call")
+    assert response.status_code == 502 and "verified in Twilio (error 21219)" in response.json["message"]
+    assert "21219" in caplog.text and "2125550101" not in caplog.text

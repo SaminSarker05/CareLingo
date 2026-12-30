@@ -81,7 +81,7 @@ def live():
 def health():
     """For monitoring: are reminders going out right now?"""
     get_db().command("ping")
-    return jsonify(ok=scheduler.is_healthy()), 200 if scheduler.is_healthy() else 503
+    return jsonify(ok=scheduler.is_healthy(), **scheduler.describe()), 200 if scheduler.is_healthy() else 503
 
 
 @app.get("/api/settings")

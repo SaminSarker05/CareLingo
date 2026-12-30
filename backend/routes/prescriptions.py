@@ -94,5 +94,5 @@ def call_now(prescription_id):
     local = now.astimezone(ZoneInfo(recipient["timezone"]))
     entry = call_recipient(recipient, prescription, "test", local.date().isoformat(), local.strftime("%H:%M"))
     if entry["status"] == "failed":
-        raise v.ApiError("The call could not be placed", 502)
+        raise v.ApiError(entry["error"], 502)
     return jsonify(to_json(entry)), 201

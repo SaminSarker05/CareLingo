@@ -30,4 +30,5 @@ call_logs
   shown_at      when it started ringing in a browser
   status        placing | waiting | ringing | answered | missed | placed | failed
   call_sid      Twilio only
+  error         why a call failed
   Unique on (prescription_id, date, scheduled_time) for scheduled calls.

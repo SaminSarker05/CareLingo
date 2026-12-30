@@ -68,6 +68,8 @@ def test_health(http, monkeypatch, at):
     at(now)
     codes = lambda: (http.get("/api/live").status_code, http.get("/api/health").status_code)
     monkeypatch.setattr(scheduler, "started", False)
+    monkeypatch.setattr(scheduler, "waiting_for", "database, OperationFailure 13")
+    assert http.get("/api/health").json["scheduler"] == "waiting: database, OperationFailure 13"
     assert codes() == (200, 503)  # still waiting for the database: alive, but not sending reminders
     monkeypatch.setattr(scheduler, "started", True)
     monkeypatch.setattr(scheduler, "last_check", now - timedelta(seconds=30))
