@@ -77,7 +77,7 @@ backend/                Flask API and scheduler
   schedule.py             when doses are due (pure logic)
   messages.py             what the patient hears
   scheduler.py            rings due doses
-  wsgi.py                 entry point on a server
+  wsgi.py                 entry point on a server (gunicorn.conf.py starts the scheduler)
   calls/                  simulated and Twilio providers
   routes/                 API endpoints, all under /api
 frontend/src/           React website

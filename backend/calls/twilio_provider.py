@@ -1,5 +1,6 @@
 """Real phone calls. Twilio reports acceptance only, so the status is 'placed', not 'answered'."""
 import logging
+import re
 
 from twilio.base.exceptions import TwilioRestException
 from twilio.http.http_client import TwilioHttpClient
@@ -7,6 +8,7 @@ from twilio.rest import Client
 from twilio.twiml.voice_response import VoiceResponse
 
 import config
+from auth import create_call_token
 
 log = logging.getLogger(__name__)
 
@@ -32,16 +34,20 @@ def twiml(segments: list[dict]) -> str:
     return response.to_xml()
 
 
-def place(phone: str, segments: list[dict]) -> tuple[str, str | None, str | None]:
+def place(phone: str, segments: list[dict], call_id: str) -> tuple[str, str | None, str | None]:
     """-> (status, call id, reason it failed)"""
     try:
         client = Client(config.TWILIO_ACCOUNT_SID, config.TWILIO_AUTH_TOKEN, http_client=TwilioHttpClient(timeout=10))
-        call = client.calls.create(to=phone, from_=config.TWILIO_PHONE_NUMBER, twiml=twiml(segments))
+        words = ({"url": f"{config.PUBLIC_URL}/api/calls/words/{create_call_token(call_id)}"} if config.PUBLIC_URL
+                 else {"twiml": twiml(segments)})
+        call = client.calls.create(to=phone, from_=config.TWILIO_PHONE_NUMBER, **words)
         return "placed", call.sid, None
     except TwilioRestException as exc:
-        # Log the code, not Twilio's message, which can contain the patient's phone number
-        log.error("Twilio refused the call: error %s, HTTP %s", exc.code, exc.status)
-        return "failed", None, f"Twilio refused the call: {_REASONS.get(exc.code, 'see its error list')} (error {exc.code})"
+        # Twilio's message can contain the patient's phone number, and ours the link to the call's words
+        detail = re.sub(r"https?://\S+", "[link]", str(exc.msg))
+        detail = re.sub(r"\+?\d[\d\s().-]{5,}\d", "[number]", detail)[:300]
+        log.error("Twilio refused the call: error %s, HTTP %s: %s", exc.code, exc.status, detail)
+        return "failed", None, f"Twilio refused the call: {_REASONS.get(exc.code, detail)} (error {exc.code})"
     except Exception as exc:
         log.error("Twilio call failed: %s", type(exc).__name__)
         return "failed", None, "Couldn't reach Twilio"

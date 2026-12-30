@@ -1,12 +1,13 @@
 from datetime import timedelta
 
-from flask import Blueprint, g, jsonify
+from flask import Blueprint, Response, g, jsonify
 from pymongo import ReturnDocument
 
 import clock
 import config
 import validation as v
-from auth import require_auth
+from auth import read_call_token, require_auth
+from calls.twilio_provider import twiml
 from db import get_db
 from routes.recipients import owned_recipient
 from serialize import to_json
@@ -45,6 +46,16 @@ def next_call():
     if not recipient:
         return jsonify(None)
     return jsonify(to_json({**call, "recipient": {k: recipient[k] for k in ("_id", "name", "phone", "language", "color")}}))
+
+
+@call_log_blueprint.route("/words/<token>", methods=["GET", "POST"])
+def words(token):
+    """Twilio fetches what to say from here when the patient picks up."""
+    call_id = read_call_token(token)
+    call = call_id and get_db().call_logs.find_one({"_id": call_id})
+    if not call:
+        raise v.ApiError("Not found", 404)
+    return Response(twiml(call["message"]["segments"]), mimetype="text/xml")
 
 
 @call_log_blueprint.post("/<call_id>/<action>")

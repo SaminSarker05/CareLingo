@@ -112,18 +112,39 @@ def test_twilio_success_and_failure(monkeypatch):
         def __init__(self, *a, http_client): self.calls = self; assert http_client.timeout == 10
         def create(self, **k): self.sid = "CA1"; return self
     monkeypatch.setattr(twilio_provider, "Client", Fake)
-    assert twilio_provider.place("+1", []) == ("placed", "CA1", None)
+    assert twilio_provider.place("+1", [], "0" * 24) == ("placed", "CA1", None)
     monkeypatch.setattr(Fake, "create", lambda self, **k: 1 / 0)
-    assert twilio_provider.place("+1", []) == ("failed", None, "Couldn't reach Twilio")
+    assert twilio_provider.place("+1", [], "0" * 24) == ("failed", None, "Couldn't reach Twilio")
 
 
-def test_twilio_refusal_says_why_without_logging_the_number(sam, monkeypatch, caplog):
+@pytest.mark.parametrize("code, reason", [(21219, "verified in Twilio (error 21219)"), (0, "The number [number] is unverified (error 0)")])
+def test_twilio_refusal_says_why_without_logging_the_number(sam, monkeypatch, caplog, code, reason):
     def refuse(self, **k):
-        raise twilio_provider.TwilioRestException(400, "/Calls", msg="The number +12125550101 is unverified", code=21219)
+        raise twilio_provider.TwilioRestException(400, "/Calls", msg="The number +12125550101 is unverified", code=code)
     monkeypatch.setattr("twilio.rest.api.v2010.account.call.CallList.create", refuse)
     monkeypatch.setattr(twilio_provider.config, "TWILIO_ACCOUNT_SID", "AC1")
     monkeypatch.setattr(twilio_provider.config, "TWILIO_AUTH_TOKEN", "x")
     monkeypatch.setattr("scheduler.get_provider", lambda: twilio_provider)
     response = sam.post(f"/prescriptions/{sam.med(sam.person()).json['_id']}/call")
-    assert response.status_code == 502 and "verified in Twilio (error 21219)" in response.json["message"]
-    assert "21219" in caplog.text and "2125550101" not in caplog.text
+    assert response.status_code == 502 and reason in response.json["message"]
+    assert f"error {code}" in caplog.text and "2125550101" not in caplog.text
+
+
+def test_twilio_fetches_the_words_from_a_private_link(sam, db, monkeypatch, at):
+    sent = {}
+    class Accept:
+        def __init__(self, *a, **k): self.calls = self
+        def create(self, **k): sent.update(k); self.sid = "CA1"; return self
+    monkeypatch.setattr(twilio_provider, "Client", Accept)
+    monkeypatch.setattr(twilio_provider.config, "PUBLIC_URL", "https://example.test")
+    monkeypatch.setattr("scheduler.get_provider", lambda: twilio_provider)
+    assert sam.post(f"/prescriptions/{sam.med(sam.person()).json['_id']}/call").json["status"] == "placed"
+    assert set(sent) == {"to", "from_", "url"}  # all a trial account may set
+    path = sent["url"].removeprefix("https://example.test")
+    words = sam.http.post(path)  # no login: Twilio has none
+    assert words.status_code == 200 and words.mimetype == "text/xml" and "Metformin" in words.text
+    token = path.rsplit("/", 1)[1]
+    assert sam.http.post(path[:-3] + "abc").status_code == 404
+    assert sam.http.get("/api/recipients", headers={"Authorization": f"Bearer {token}"}).status_code == 401
+    login_token = sam.headers["Authorization"].removeprefix("Bearer ")
+    assert sam.http.post(f"/api/calls/words/{login_token}").status_code == 404

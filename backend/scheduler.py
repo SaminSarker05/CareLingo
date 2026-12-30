@@ -43,7 +43,7 @@ def call_recipient(recipient: dict, prescription: dict, kind: str, date: str, hh
     except DuplicateKeyError:
         return None
     # Providers report failure instead of raising, so a claim is never left behind by one
-    status, sid, error = get_provider().place(recipient["phone"], entry["message"]["segments"])
+    status, sid, error = get_provider().place(recipient["phone"], entry["message"]["segments"], str(entry["_id"]))
     entry.update(status=status, call_sid=sid, error=error)
     calls.update_one({"_id": entry["_id"]}, {"$set": {"status": status, "call_sid": sid, "error": error}})
     return entry

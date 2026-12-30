@@ -11,7 +11,7 @@
     "test": "cd backend && .venv/bin/python -m pytest -q",
     "check": "npm --prefix frontend run lint && npm --prefix frontend run build",
     "backup": "bash scripts/backup.sh",
-    "start": "cd backend && .venv/bin/gunicorn --workers 1 --threads 8 --bind 127.0.0.1:${PORT:-5001} wsgi:app"
+    "start": "backend/.venv/bin/gunicorn --chdir backend --workers 1 --threads 8 --bind 127.0.0.1:${PORT:-5001} wsgi:app"
   },
   "devDependencies": {
     "concurrently": "^9.1.0"

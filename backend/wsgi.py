@@ -1,8 +1,5 @@
-"""Entry point for servers: gunicorn --chdir backend --workers 1 --threads 8 wsgi:app
+"""Entry point for servers, run from the project folder so gunicorn.conf.py starts the scheduler:
 
-Keep one worker and no --preload: the scheduler is a thread inside this process.
+    gunicorn --chdir backend --workers 1 --threads 8 wsgi:app
 """
 from app import app  # noqa: F401
-from scheduler import start_when_database_is_ready
-
-start_when_database_is_ready()

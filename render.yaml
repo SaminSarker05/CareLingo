@@ -11,7 +11,7 @@ services:
       pip install -r backend/requirements.txt &&
       npm --prefix frontend ci --include=dev &&
       npm --prefix frontend run build
-    # One worker, no --preload: the scheduler is a thread inside it
+    # One worker: gunicorn.conf.py starts the scheduler as a thread inside it
     startCommand: gunicorn --chdir backend --workers 1 --threads 8 --timeout 60 --bind 0.0.0.0:$PORT wsgi:app
     healthCheckPath: /api/live
     envVars:

@@ -16,6 +16,18 @@ def create_token(guardian_id: str) -> str:
     return jwt.encode(payload, config.SECRET_KEY, algorithm="HS256")
 
 
+def create_call_token(call_id: str) -> str:
+    """Lets Twilio, and only Twilio, read one call's words for a short time."""
+    return jwt.encode({"call": call_id, "exp": clock.now() + timedelta(minutes=15)}, config.SECRET_KEY, algorithm="HS256")
+
+
+def read_call_token(token: str) -> ObjectId | None:
+    try:
+        return ObjectId(jwt.decode(token, config.SECRET_KEY, algorithms=["HS256"])["call"])
+    except Exception:
+        return None
+
+
 def require_auth(f):
     @wraps(f)
     def decorated(*args, **kwargs):
