@@ -27,7 +27,7 @@ if PRODUCTION:
         raise RuntimeError("SIGNUP_CODE of at least 8 characters is required in production")
 MONGODB_URI = MONGODB_URI or "mongodb://127.0.0.1:27018"
 
-CALL_PROVIDER = os.getenv("CALL_PROVIDER", "simulated")
+CALL_PROVIDER = os.getenv("CALL_PROVIDER", "").strip() or "simulated"
 if CALL_PROVIDER not in {"simulated", "twilio"}:
     raise RuntimeError("CALL_PROVIDER must be 'simulated' or 'twilio'")
 TWILIO_ACCOUNT_SID = os.getenv("TWILIO_ACCOUNT_SID", "")
